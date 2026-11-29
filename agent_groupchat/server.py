@@ -1513,11 +1513,53 @@ def go_ahead(chat):
         return True
 
 
-def run_plan(chat, f, who, opts, final=True):
+PLAN_ASKED_NOTE = ("\n\n(Workflow · planning: {who} asked you something above while making the "
+                   "plan. Answer only what you were asked, briefly, so the plan can use it. Don't "
+                   "start the work and don't change any files: the user hasn't approved the plan "
+                   f"yet. If nothing above is a question for you, reply exactly {PASS}.)")
+
+
+def asked_in_plan(chat, since, turns):
+    """Agents outside the plan stage that a plan reply from message `since` on asked a question
+    (a line that names them and has a '?') -> {agent: [who asked]}, in chat order."""
+    with lock:
+        msgs = [m for m in chat["messages"][since:] if m["who"] in turns]
+        out = {}
+        for b in agent_ids(chat):
+            if b in turns:
+                continue
+            askers = [m["who"] for m in msgs if any(
+                "?" in line and addressed(chat, line, b) for line in m["text"].splitlines())]
+            if askers:
+                out[b] = list(dict.fromkeys(askers))
+        return out
+
+
+def answer_in_plan(chat, f, bot, askers):
+    """One read-only answer from a team member the planners asked. It keeps its place in the
+    workflow: your message still shows it as queued for its own step (e.g. the Lead's work)."""
+    with lock:
+        keep = {i: m["status"][bot] for i, m in enumerate(chat["messages"])
+                if i >= f["msg"] and m["who"] == "user" and bot in (m.get("status") or {})}
+    role = next((r.name for r in role_list(chat, bot)), None)
+    reply = ask(chat, bot, PLAN_ASKED_NOTE.format(who=names_of(chat, askers)), cap="read",
+                role=role, stage="plan", force=True)
+    with lock:
+        for i, st in keep.items():
+            chat["messages"][i]["status"][bot] = st
+        save(chat)
+    return reply
+
+
+def run_plan(chat, f, only=None):
     """The plan stage: Planners, then Critics, one at a time, so each reads the plan so far and
-    can answer what the ones before it asked. With more than one turn, the first Planner then
-    merges it all into one final plan. final=False (a Retry of one reply): no final plan."""
-    wrap = plan_wrapper(chat, who) if final else None
+    can answer what the ones before it asked. Team members outside the plan that they asked a
+    question answer it next (read-only). With more than one turn, the first Planner then merges
+    it all into one final plan. only (a Retry of one reply): just that agent, no final plan."""
+    order = plan_order(chat)
+    who = [b for b in order if not only or b in only]
+    wrap = plan_wrapper(chat, who) if not only else None
+    since = len(chat["messages"])
     res = {}
 
     def going_on():
@@ -1526,11 +1568,19 @@ def run_plan(chat, f, who, opts, final=True):
     for b in who:
         if not going_on():
             return True  # stopped, or a new message replaced this flow (step_flow sees it)
-        res[b] = ask(chat, b, plan_note(chat, b, f, who, wrap), **opts[b])
+        role = next((r.name for r in role_list(chat, b) if r.stage == "plan"), "")
+        res[b] = ask(chat, b, plan_note(chat, b, f, who, wrap), role=role, stage="plan")
+    asked = ({b: order for b in only if b not in order} if only else
+             asked_in_plan(chat, since, who))
+    for b, askers in asked.items():
+        if not going_on():
+            return True
+        res[b] = answer_in_plan(chat, f, b, askers)
     spoke = [b for b in who if res.get(b) not in (None, PASS) and outcome(res[b]) == "done"]
     if wrap and going_on() and any(b != wrap for b in spoke):
-        res["final"] = ask(chat, wrap, plan_note(chat, wrap, f, spoke, final=True),
-                           **{**opts[wrap], "force": True})
+        role = next((r.name for r in role_list(chat, wrap) if r.stage == "plan"), "")
+        res["final"] = ask(chat, wrap, plan_note(chat, wrap, f, spoke, final=True), role=role,
+                           stage="plan", force=True)
     return any(r not in (None, PASS) and outcome(r) == "done" for r in res.values())
 
 
@@ -1538,6 +1588,8 @@ def run_stage(chat, f, stage):
     """Ask the agents of one stage. -> False if the flow can't go on (e.g. every Lead failed)."""
     who = stage_agents(chat, stage)
     only = f.pop("only", None)
+    if stage == "plan":  # (a Retry there may be a team member's answer to the planners)
+        return run_plan(chat, f, only)
     if only:  # Retry: just the agent whose reply failed
         who = [b for b in who if b in only]
     if not who:
@@ -1545,9 +1597,7 @@ def run_stage(chat, f, stage):
 
     def role_name(b):
         return next((r.name for r in role_list(chat, b) if r.stage == stage), "")
-    opts = {b: {"role": role_name(b), "stage": stage, "force": stage != "plan"} for b in who}
-    if stage == "plan":
-        return run_plan(chat, f, [b for b in plan_order(chat) if b in who], opts, final=not only)
+    opts = {b: {"role": role_name(b), "stage": stage, "force": True} for b in who}
     # each note is written when that agent's turn starts (a Lead's lists the earlier Leads' files)
     notes = {b: (lambda b=b: stage_note(chat, b, stage, f)) for b in who}
     res = parallel(chat, who, extras=notes, opts=opts)

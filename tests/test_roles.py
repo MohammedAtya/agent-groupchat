@@ -238,6 +238,46 @@ class PlanPause(ChatTest):
             srv.ask = real
         self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1"])
 
+    def test_team_member_asked_while_planning_answers_read_only(self):
+        self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL: Python it is"},
+                   {"if": "(Workflow · planning:", "reply": "LEAD: Python, two days"},
+                   {"if": "(Workflow · Critic", "reply": "@claude-2 Python or Go?\n@codex leads the review."},
+                   {"if": "(Workflow · Planner: propose", "reply": "1. build it"})
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead"), a("codex", "reviewer"),
+                              a("claude", "critic")])
+        self.send(c, "build it")
+        # Planner, Critic, then the Lead answers (the Reviewer was named, not asked), then the plan
+        self.assertEqual([m["who"] for m in self.replies(c)],
+                         ["claude-1", "claude-3", "claude-2", "claude-1"])
+        lead = self.replies(c)[2]
+        self.assertEqual((lead["meta"]["role"], lead["meta"]["stage"]), ("Lead", "plan"))
+        argv = self.calls()[2]["argv"]
+        self.assertIn("Claude 3 asked you something above", argv[-1])
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")  # read-only
+        self.assertIn("LEAD: Python, two days", self.calls()[3]["argv"][-1])  # in the final plan
+        self.assertTrue(c["flow"]["waiting"])
+        self.assertEqual(c["messages"][0]["status"],  # the Lead still waits for your OK
+                         {"claude-1": "done", "claude-2": "waiting", "codex": "waiting",
+                          "claude-3": "done"})
+        self.assertTrue(srv.go_ahead(c))
+        srv.worker(c)
+        self.assertEqual([m["who"] for m in self.replies(c)][4:], ["claude-2", "codex"])
+        self.assertIn("(Workflow · Lead: do the work", self.calls()[4]["argv"][-1])
+
+    def test_retry_of_an_answer_while_planning_asks_it_again(self):
+        self.rules({"if": "(Workflow · planning:", "exit": 1, "reply": "boom"},
+                   {"if": "(Workflow · Planner: propose", "reply": "@claude-2 Python or Go?"})
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead")])
+        self.send(c, "build it")
+        failed = len(c["messages"]) - 1
+        self.assertEqual(c["messages"][failed]["who"], "claude-2")
+        self.rules({"if": "(Workflow · planning:", "reply": "Python"})
+        srv.retry(c, failed)
+        srv.worker(c)
+        self.assertEqual(self.replies(c)[-1]["text"], "Python")
+        self.assertTrue(c["flow"]["waiting"])
+        self.assertEqual(c["messages"][0]["status"]["claude-2"], "waiting")
+
     def test_reply_while_waiting_goes_back_to_the_planner(self):
         c = self.make()
         self.send(c, "build it")

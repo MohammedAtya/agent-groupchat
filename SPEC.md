@@ -222,7 +222,10 @@ For each user message in a chat with roles:
 - Roles nobody holds are skipped. Without a Planner, it starts at the Lead.
 - The plan stage takes turns: Planners first, then Critics, each in team order. Each one reads the plan so far
   (a later Planner builds on the first one's plan instead of writing its own) and is asked to answer what the
-  ones before it asked it. With more than one turn, the first Planner then writes **one final plan**: what they
+  ones before it asked it. Team members outside the plan that a plan reply asks a question (a line that names
+  them and has a `?`; just naming them doesn't count) then answer once, read-only and told not to start the work;
+  they keep their place in the workflow (your message still shows them waiting for their own step). With more than
+  one turn, the first Planner then writes **one final plan**: what they
   agreed on, the steps and who does what, any disagreement left, and the questions only the user can answer.
   No final plan when nobody else answered, or when Retry re-asks one reply. Stop, or a new message, ends the turns.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work.
