@@ -234,6 +234,10 @@ For each user message in a chat with roles:
   one turn, the first Planner then writes **one final plan**: what they
   agreed on, the steps and who does what, any disagreement left, and the questions only the user can answer.
   No final plan when nobody else answered, or when Retry re-asks one reply. Stop, or a new message, ends the turns.
+- **A question, not a task:** on a new message (not your reply on a waiting plan), the first Planner is told it may
+  answer a plain question or small talk and end with the line `NO PLAN`. Then the line is taken off (`meta.no_plan`),
+  the flow ends there (no Critic, no final plan, no ⏸ wait), and every other agent in the flow answers your message
+  for itself: read-only, with no stage, so no `VERDICT` line.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.

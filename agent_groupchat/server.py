@@ -1401,10 +1401,25 @@ def plan_wrapper(chat, who):
     return lead if lead and len(who) > 1 else None
 
 
-def plan_note(chat, bot, f, who, wrap=None, final=False):
+NO_PLAN = "NO PLAN"
+NO_PLAN_OFFER = (" But if the user's latest message is only a question or small talk that needs no "
+                 "work (e.g. \"which model are you on?\"), don't make a plan: just answer it and "
+                 f"end your reply with the line {NO_PLAN}. Then everyone answers it for themselves.")
+NO_PLAN_NOTE = ("\n\n(Workflow: {planner} found nothing to plan: the user's message above is a "
+                "question, not a task. Just answer it for yourself, briefly. No plan, no work, no "
+                "tests and no VERDICT line.)")
+
+
+def fresh_flow(chat, f):
+    """Is the flow's own message the latest from the user (not your reply on a waiting plan)?"""
+    with lock:
+        return not any(m["who"] == "user" for m in chat["messages"][f["msg"] + 1:])
+
+
+def plan_note(chat, bot, f, who, wrap=None, final=False, offer=False):
     """The plan stage takes turns (SPEC §6.1): each one reads the plan so far.
     who: this round's turns, in order. wrap: who writes the final plan at the end (or None).
-    final: this is that last turn."""
+    final: this is that last turn. offer: it may answer a plain question with NO PLAN instead."""
     leads = stage_agents(chat, "work")
     start = "start" if len(leads) > 1 else "starts"
     after = (f"the user reads the plan and says go (or replies) before {names_of(chat, leads)} "
@@ -1430,7 +1445,7 @@ def plan_note(chat, bot, f, who, wrap=None, final=False):
         if bot == lead or not lead:
             return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
                     "request and list any questions that must be answered first. Don't do the "
-                    f"work.{nxt}{after})")
+                    f"work.{nxt}{after}" + (NO_PLAN_OFFER if offer else "") + ")")
         return (f"\n\n(Workflow · Planner: {display(chat, lead)} proposed a plan above. Build on it "
                 "instead of writing a new one: add what's missing and fix what's wrong, in a few "
                 f"points.{reply} Don't do the work.{nxt}{after})")
@@ -1602,6 +1617,34 @@ def answer_in_plan(chat, f, bot, askers):
     return reply
 
 
+def took_no_plan(chat, bot, since):
+    """Did `bot`'s reply (from message `since` on) end with NO PLAN? Then the line is taken off
+    and the reply is marked (meta.no_plan)."""
+    with lock:
+        m = next((m for m in reversed(chat["messages"][since:]) if m["who"] == bot), None)
+        if not m:
+            return False
+        lines = m["text"].rstrip().splitlines()
+        if not lines or lines[-1].strip(" *_`.").upper() != NO_PLAN:
+            return False
+        m["text"] = "\n".join(lines[:-1]).rstrip() or "Nothing to plan here."
+        m.setdefault("meta", {})["no_plan"] = True
+        save(chat)
+        return True
+
+
+def answer_directly(chat, f, planner):
+    """NO PLAN: the flow ends here, and the others in it answer your message for themselves
+    (read-only, no verdicts), like a question to everyone."""
+    with lock:
+        user = chat["messages"][f["msg"]]
+        others = [b for b in flow_agents(chat) if b != planner
+                  and (user.get("status") or {}).get(b) in ("queued", "waiting")]
+        f["i"] = len(f["stages"]) - 1  # (step_flow moves past the last stage: the flow ends)
+    note = NO_PLAN_NOTE.format(planner=display(chat, planner))
+    parallel(chat, others, extra=note, opts={b: {"cap": "read", "force": True} for b in others})
+
+
 def run_plan(chat, f, only=None):
     """The plan stage: Planners, then Critics, one at a time, so each reads the plan so far and
     can answer what the ones before it asked. Team members outside the plan that they asked a
@@ -1612,6 +1655,8 @@ def run_plan(chat, f, only=None):
     wrap = plan_wrapper(chat, who) if not only else None
     since = len(chat["messages"])
     res = {}
+    # the first Planner may find a plain question in a new message: then nobody plans
+    offer = (not only and bool(who) and has_role(chat, who[0], "planner") and fresh_flow(chat, f))
 
     def going_on():
         with lock:
@@ -1620,7 +1665,11 @@ def run_plan(chat, f, only=None):
         if not going_on():
             return True  # stopped, or a new message replaced this flow (step_flow sees it)
         role = next((r.name for r in role_list(chat, b) if r.stage == "plan"), "")
-        res[b] = ask(chat, b, plan_note(chat, b, f, who, wrap), role=role, stage="plan")
+        res[b] = ask(chat, b, plan_note(chat, b, f, who, wrap, offer=offer and b == who[0]),
+                     role=role, stage="plan")
+        if offer and b == who[0] and took_no_plan(chat, b, since):
+            answer_directly(chat, f, b)
+            return True
     asked = ({b: order for b in only if b not in order} if only else
              asked_in_plan(chat, since, who))
     for b, askers in asked.items():

@@ -278,6 +278,50 @@ class PlanPause(ChatTest):
         self.assertTrue(c["flow"]["waiting"])
         self.assertEqual(c["messages"][0]["status"]["claude-2"], "waiting")
 
+    def full_team(self):
+        return self.chat(agents=[a("claude", "planner"), a("claude", "lead"), a("codex", "tester"),
+                                 a("claude", "reviewer"), a("codex", "critic")])
+
+    def test_a_plain_question_skips_the_flow_and_everyone_answers(self):
+        self.rules({"if": "found nothing to plan", "reply": "I run on the default model."},
+                   {"if": "(Workflow · Planner: propose", "reply": "I'm on Opus.\n**NO PLAN**"})
+        c = self.full_team()
+        self.send(c, "which model are you using?")
+        self.assertIn("end your reply with the line NO PLAN", self.calls()[0]["argv"][-1])
+        first = self.replies(c)[0]
+        self.assertEqual((first["who"], first["text"]), ("claude-1", "I'm on Opus."))
+        self.assertTrue(first["meta"]["no_plan"])
+        self.assertEqual(sorted(m["who"] for m in self.replies(c)[1:]),
+                         ["claude-2", "claude-3", "codex-1", "codex-2"])
+        for m in self.replies(c)[1:]:
+            self.assertEqual(m["text"], "I run on the default model.")
+            self.assertNotIn("verdict", m.get("meta") or {})
+        later = [r["argv"] for r in self.calls()[1:]]
+        self.assertTrue(all("Claude 1 found nothing to plan" in x[-1] for x in later))
+        self.assertFalse(any("Workflow · Lead" in x[-1] or "Workflow · Critic" in x[-1] for x in later))
+        lead = next(x for r, x in zip(self.calls()[1:], later) if caller(r) == "Claude 2")
+        self.assertEqual(lead[lead.index("--permission-mode") + 1], "dontAsk")  # read-only
+        self.assertIsNone(c["flow"])
+        self.assertEqual(set(c["messages"][0]["status"].values()), {"done"})
+
+    def test_a_task_still_gets_the_whole_flow(self):
+        c = self.full_team()
+        self.send(c, "build it")
+        self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1", "codex-2", "claude-1"])
+        self.assertTrue(c["flow"]["waiting"])
+
+    def test_no_plan_is_not_offered_on_your_reply_to_a_waiting_plan(self):
+        self.rules({"if": "(Workflow · Planner: propose", "reply": "1. build\nNO PLAN"})
+        c = self.make()
+        self.send(c, "build it")  # (new message: the offer stands, so it ends the flow)
+        self.assertIsNone(c["flow"])
+        self.rules()
+        self.send(c, "build the login page")
+        self.assertTrue(c["flow"]["waiting"])
+        self.send(c, "what does step 2 mean?")
+        self.assertNotIn("NO PLAN", self.calls()[-1]["argv"][-1])
+        self.assertTrue(c["flow"]["waiting"])
+
     def test_reply_while_waiting_goes_back_to_the_planner(self):
         c = self.make()
         self.send(c, "build it")
