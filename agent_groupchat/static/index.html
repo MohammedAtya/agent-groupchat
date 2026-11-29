@@ -609,7 +609,7 @@
 
 <dialog id="team">
   <form method="dialog">
-    <h2>Team: roles and permissions</h2>
+    <h2>Team: roles, permissions and models</h2>
     <table><tbody id="teamRows"></tbody></table>
     <div class="overlaps" id="teamOverlap"></div>
     <div class="hint">An agent can hold several roles; it gets the highest default permission of them.
@@ -1439,7 +1439,7 @@ function effortSelect(adapterId, value) {  // the AI's reasoning-effort menu, or
   sel.title = 'Reasoning effort: how hard it thinks before answering (higher = slower and costlier)';
   for (const e of ['', ...efforts]) {
     const o = document.createElement('option'); o.value = e;
-    o.textContent = e ? e : "the CLI's default"; sel.append(o);
+    o.textContent = 'effort: ' + (e || 'default'); sel.append(o);
   }
   sel.value = efforts.includes(value) ? value : '';
   return sel;
@@ -1530,7 +1530,7 @@ function openTeam() {
     const b = document.createElement('b'); b.style.color = colorOf(a.id); b.textContent = a.name; n.append(b);
     const info = adapters.find(x => x.id === a.adapter) || {};
     const md = document.createElement('input'); md.className = 'model'; md.maxLength = 80; md.value = a.model || '';
-    md.placeholder = info.needs_model ? 'model (required)' : "model: the CLI's default";
+    md.placeholder = info.needs_model ? 'model (required)' : 'model: default';
     md.title = 'Model, e.g. gpt-6.2-astra or opus. Empty: what its own CLI settings say.';
     const ef = effortSelect(a.adapter, a.effort);
     n.append(md); if (ef) n.append(ef);
