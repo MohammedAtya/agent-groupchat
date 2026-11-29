@@ -82,6 +82,7 @@
   #team .roles label { display:inline-flex; gap:3px; align-items:center; margin:0 8px 2px 0; color:var(--text);
                        font-size:12px; }
   #team .roles input { width:auto; margin:0; }
+  #team td input.model, #team td select.effort { display:block; width:100%; margin-top:5px; padding:3px 6px; font-size:12px; }
   #team select { width:100%; padding:4px 6px; }
   #team .note { font-size:11px; color:var(--muted); margin-top:3px; }
   #team .note.up { color:var(--warn); } #team .note.lim { color:#c33; }
@@ -500,7 +501,7 @@
       <option value="2">2</option><option value="3">3</option></select></div>
   <h3>Actions</h3>
   <div class="pact">
-    <button type="button" id="teamBtn" title="Roles, focus and permissions of the agents in this chat">👥 Edit roles &amp; permissions</button>
+    <button type="button" id="teamBtn" title="Roles, focus, permissions, models and effort of the agents in this chat">👥 Edit team</button>
     <button type="button" id="renameBtn">✏️ Rename chat</button>
     <button type="button" id="compact" title="Summarize this chat and continue in fresh sessions from the summary (cheaper replies)">🗜 Compact chat</button>
     <button type="button" id="export" title="Download this chat as Markdown">⬇ Export as Markdown</button>
@@ -692,10 +693,10 @@ function showAgents() {  // the panel's Team cards + the faces shown in the head
     const act = (c.activity || {})[a.id];
     if (act) { const steps = act.steps || []; d.append(' · ' + (steps.length ? steps[steps.length - 1] : 'thinking…')); }
     card.append(n, d);
-    card.title = `@${a.id}` + (a.model ? ` · model ${a.model}` : '') +
+    card.title = `@${a.id}` + (a.model ? ` · model ${a.model}` : '') + (a.effort ? ` · ${a.effort} effort` : '') +
       (p.raised ? `\n⚠ raised above its role's default (${levelNames[p.default]})` : '') +
       (p.limited ? `\nWould have ${levelNames[p.requested]}, but it ${p.limited}.` : '') +
-      (p.locked ? '\n🔒 Talk-only lock is on' : '') + '\nClick to change roles and permissions';
+      (p.locked ? '\n🔒 Talk-only lock is on' : '') + '\nClick to change roles, permissions or model';
     card.onclick = openTeam;
     box.append(card);
     const f = avatar(a.id, st); f.title = `${a.name} · ${roleText(a)}${STATUS_TEXT[st] ? ' · ' + STATUS_TEXT[st] : ''}`;
@@ -1431,6 +1432,18 @@ function choicesFor(adapterId) {  // {level: '' if this AI can enforce it, else 
   return Object.fromEntries(Object.keys(levelNames).map(lv =>
     [lv, (a.levels || []).includes(lv) ? '' : ((a.notes || {})[lv] || "this AI can't do that")]));
 }
+function effortSelect(adapterId, value) {  // the AI's reasoning-effort menu, or null if it has none
+  const efforts = (adapters.find(x => x.id === adapterId) || {}).efforts || [];
+  if (!efforts.length) return null;
+  const sel = document.createElement('select'); sel.className = 'effort';
+  sel.title = 'Reasoning effort: how hard it thinks before answering (higher = slower and costlier)';
+  for (const e of ['', ...efforts]) {
+    const o = document.createElement('option'); o.value = e;
+    o.textContent = e ? e : "the CLI's default"; sel.append(o);
+  }
+  sel.value = efforts.includes(value) ? value : '';
+  return sel;
+}
 function rolePermCells(choices, roleIds, level, limited, focus) {
   const rc = document.createElement('td'); rc.className = 'roles';
   for (const r of roles.filter(r => r.id !== 'participant')) {
@@ -1515,6 +1528,13 @@ function openTeam() {
     const p = perm[a.id] || {}, tr = document.createElement('tr'); tr.dataset.id = a.id;
     const n = document.createElement('td'); n.style.width = '22%';
     const b = document.createElement('b'); b.style.color = colorOf(a.id); b.textContent = a.name; n.append(b);
+    const info = adapters.find(x => x.id === a.adapter) || {};
+    const md = document.createElement('input'); md.className = 'model'; md.maxLength = 80; md.value = a.model || '';
+    md.placeholder = info.needs_model ? 'model (required)' : "model: the CLI's default";
+    md.title = 'Model, e.g. gpt-6.2-astra or opus. Empty: what its own CLI settings say.';
+    const ef = effortSelect(a.adapter, a.effort);
+    n.append(md); if (ef) n.append(ef);
+    tr._model = () => md.value.trim(); tr._effort = () => ef ? ef.value : '';
     const cells = rolePermCells(p.choices || choicesFor(a.adapter), a.roles, a.level, p.limited, a.focus);
     tr._cells = cells; tr.append(n, cells.rc, cells.pc); rows.append(tr);
   }
@@ -1524,7 +1544,8 @@ function openTeam() {
 const teamSpecs = () => teamRowsNow().map(x =>
   ({adapter: agentOf(x.id).adapter, name: agentOf(x.id).name, roles: x.roles, focus: x.focus}));
 const teamRowsNow = () => [...$('teamRows').children].map(tr =>
-  ({id: tr.dataset.id, roles: tr._cells.roles(), level: tr._cells.level(), focus: tr._cells.focus()}));
+  ({id: tr.dataset.id, roles: tr._cells.roles(), level: tr._cells.level(), focus: tr._cells.focus(),
+    model: tr._model(), effort: tr._effort()}));
 $('teamBtn').onclick = openTeam;
 $('teamSave').onclick = async e => {
   e.preventDefault();
@@ -1539,7 +1560,7 @@ $('teamSave').onclick = async e => {
 };
 $('teamSaveAs').onclick = () => saveTeam($('teamName').value, teamRowsNow().map(x => {
   const a = agentOf(x.id);
-  return {adapter: a.adapter, name: a.name, model: a.model || '', roles: x.roles, level: x.level,
+  return {adapter: a.adapter, name: a.name, model: x.model, effort: x.effort, roles: x.roles, level: x.level,
           focus: x.focus};
 }), {lock: !!chat.lock, fix_rounds: chat.fix_rounds ?? 1, rounds: chat.rounds}, $('teamMsg'));
 
@@ -1615,16 +1636,19 @@ function agentRow(spec = {}) {
   more.textContent = 'More ▾'; sum.append(sumText, more);
   const lab = t => { const l = document.createElement('label'); l.textContent = t; return l; };
   const focus = cells.rc.querySelector('input.focus');
-  det.append(sum, lab('Model'), md, lab('Permission'), ...cells.pc.childNodes, lab('Focus (when several agents share a role)'), focus);
+  const ef = effortSelect(ad, spec.effort);
+  det.append(sum, lab('Model'), md, ...(ef ? [lab('Effort'), ef] : []), lab('Permission'), ...cells.pc.childNodes,
+             lab('Focus (when several agents share a role)'), focus);
   if (spec.model || spec.level || spec.focus || info.needs_model) det.open = !!(info.needs_model && !spec.model);
   card.append(n, cells.rc, det);
   const sel = det.querySelector('select');
   card._summary = () => {  // "Read · default model" under the roles
     const lv = sel.value ? levelNames[sel.value] : (sel.options[0] || {}).textContent.replace('Default: ', '');
-    sumText.textContent = `${lv} · ${md.value.trim() || 'default model'}${cells.focus() ? ' · focus: ' + cells.focus() : ''}`;
+    sumText.textContent = `${lv} · ${md.value.trim() || 'default model'}${ef && ef.value ? ', ' + ef.value + ' effort' : ''}` +
+      `${cells.focus() ? ' · focus: ' + cells.focus() : ''}`;
   };
   card._name = nm; card._av = av;
-  card._get = () => ({adapter: ad, name: nm.value.trim(), model: md.value.trim(),
+  card._get = () => ({adapter: ad, name: nm.value.trim(), model: md.value.trim(), effort: ef ? ef.value : '',
                       roles: cells.roles(), level: cells.level(), focus: cells.focus()});
   card.addEventListener('input', e => { if (e.target !== nm) activePreset = null; refreshNew(); });
   card.addEventListener('change', () => { activePreset = null; refreshNew(); });

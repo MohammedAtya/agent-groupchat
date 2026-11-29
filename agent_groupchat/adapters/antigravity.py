@@ -160,6 +160,7 @@ class AntigravityAdapter(Adapter):
     name = "Antigravity"
     kind = "Google's Gemini, through the Antigravity CLI"
     color = "#4285f4"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     skill_syntax = "none"
     command = ["agy"]
     levels = ("talk", "read", "edit", "work")
@@ -197,6 +198,8 @@ class AntigravityAdapter(Adapter):
             cmd += ["--conversation", sid]
         if ctx.model:
             cmd += ["--model", ctx.model]
+        if ctx.effort:
+            cmd += ["--effort", ctx.effort]
         stdin = None
         if len(text) > base.ARGV_LIMIT:  # too long for the command line: one NDJSON message
             stdin = json.dumps({"event": "user", "message": {"role": "user", "content": text}}) + "\n"

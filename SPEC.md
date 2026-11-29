@@ -85,6 +85,12 @@ Claude and Codex become the first two adapters and must behave **exactly as they
 - Add as many copies of any AI as you like. Each copy is a **separate session** with its own memory of the chat.
 - Auto-named "Claude 1", "Claude 2"…, and renamable ("Claude Tester"). `@claude2` / `@claude-tester` addresses one copy.
 - Each copy can use **its own model** (e.g. Opus as Lead, a cheaper model as Tester). Default: the CLI's own default.
+- And its own **reasoning effort**, where the CLI has one (Claude `--effort`, Codex `-c model_reasoning_effort=`,
+  Antigravity `--effort`: low, medium, high, xhigh, max). Default: the CLI's own default. Model and effort can be
+  changed in an open chat (**👥 Edit team**); the agent's next reply uses them, and it's told with a `[System]:` line.
+- Every agent's intro says what it runs on (or "your CLI's default model") and that only the user changes it, in
+  **👥 Edit team**: not `/model` or the CLI's config, which don't apply to a CLI the group chat starts. The roster
+  of the other agents names their model and effort when set.
 
 ### 3.4 Where agents are configured
 - `~/.agent-groupchat/config.json`, **plus** a settings page that edits that same file.
@@ -288,7 +294,7 @@ One dialog with three numbered sections and **Create chat** always visible with 
    Settings): a tap adds that AI, another tap adds a copy (×2), **−** removes one. Presets: Just chat, Build +
    review, Full team, Debate club, and every saved team. A line shows the resulting flow ("Claude 1 plans → ⏸ your
    OK → Claude 2 works → Codex reviews"). One card per agent: name (optional; the placeholder is the name it will
-   get), role pills, and **More ▾** with model, permission (default follows the roles) and focus. Overlapping
+   get), role pills, and **More ▾** with model, effort, permission (default follows the roles) and focus. Overlapping
    roles are warned about under the cards (§4.4).
 3. **Options**: chat name, discussion rounds, fix rounds, Talk-only lock, and **Save as team** (stores this setup,
    e.g. "Claude builds, Codex reviews", so it's a preset next time).

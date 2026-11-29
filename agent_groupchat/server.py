@@ -114,6 +114,7 @@ def migrate(c):
         a.setdefault("roles", [])
         a.setdefault("level", None)
         a.setdefault("focus", None)
+        a.setdefault("effort", None)
     mode = c.pop("mode", None)  # before roles: one mode for the whole chat
     if mode in ("talk", "auto"):
         for a in c["agents"]:
@@ -238,20 +239,33 @@ def parse_agents(specs):
         name = str(sp.get("name") or "").strip()
         if name and not (NAME_RE.match(name) and re.search(r"[^\W_]", name)):
             raise ValueError(f"Agent name {name!r}: up to 40 letters, digits, spaces, . ' - _")
-        model = str(sp.get("model") or "").strip()
-        if model and not MODEL_RE.match(model):
-            raise ValueError(f"Model name {model!r} looks wrong (letters, digits, . : / @ - _ only).")
-        if not model and getattr(ADAPTERS[sp["adapter"]], "needs_model", False):
-            raise ValueError(f"{ADAPTERS[sp['adapter']].name} needs a model name, e.g. sonnet, "
-                             "gpt-4.1 or ollama_chat/llama3.1.")
+        model, effort = clean_model(sp["adapter"], sp.get("model"), sp.get("effort"))
         roles = [r for r in (sp.get("roles") or []) if r != DEFAULT_ROLE] \
             if isinstance(sp.get("roles") or [], list) else sp.get("roles")
         level = sp.get("level") or None
         check_roles_and_level(sp["adapter"], roles, level, name or ADAPTERS[sp["adapter"]].name)
         focus = clean_focus(sp.get("focus"), name or ADAPTERS[sp["adapter"]].name)
-        out.append({"adapter": sp["adapter"], "name": name, "model": model or None,
-                    "roles": roles, "level": level, **({"focus": focus} if focus else {})})
+        out.append({"adapter": sp["adapter"], "name": name, "model": model,
+                    "roles": roles, "level": level, **({"focus": focus} if focus else {}),
+                    **({"effort": effort} if effort else {})})
     return out
+
+
+def clean_model(adapter, model, effort):
+    """An agent's model and reasoning effort from the page -> (model or None, effort or None).
+    Raises ValueError."""
+    ad = ADAPTERS[adapter]
+    model = str(model or "").strip()
+    if model and not MODEL_RE.match(model):
+        raise ValueError(f"Model name {model!r} looks wrong (letters, digits, . : / @ - _ only).")
+    if not model and getattr(ad, "needs_model", False):
+        raise ValueError(f"{ad.name} needs a model name, e.g. sonnet, gpt-4.1 or ollama_chat/llama3.1.")
+    effort = str(effort or "").strip().lower() or None
+    if effort and effort not in ad.efforts:
+        raise ValueError(f"{ad.name} has no effort {effort!r}"
+                         + (f" (it takes {', '.join(ad.efforts)})." if ad.efforts
+                            else ": it has no effort setting."))
+    return model or None, effort
 
 
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
@@ -281,6 +295,7 @@ def make_agents(specs):
             aid, k = f"{first_id}-{k}", k + 1
         ids.add(aid)
         agents.append({"id": aid, "adapter": ad.id, "name": name, "model": sp.get("model"),
+                       "effort": sp.get("effort") or None,
                        "roles": list(sp.get("roles") or []), "level": sp.get("level"),
                        "focus": sp.get("focus") or None})
     return agents
@@ -630,6 +645,26 @@ def diff_path(cid, idx):
 
 
 # ---------------------------------------------------------------- prompts
+def model_name(a):
+    """'gpt-6.2-astra, high effort', or '' for the CLI's default model and effort."""
+    return ", ".join(x for x in (a.get("model"), a.get("effort") and f"{a['effort']} effort") if x)
+
+
+def model_text(chat, bot):
+    """Told to the agent: what it runs on, and that only the user changes it (in the Team panel).
+    Without this, agents guessed their model and told the user to type /model, which does
+    nothing here: the group chat starts the CLI itself."""
+    a, ad = agent(chat, bot), adapter_of(chat, bot)
+    what = (f"the model {a['model']}" if a.get("model") else
+            "your CLI's default model (from your own CLI settings; the group chat doesn't pick one)")
+    eff = (f" with {a['effort']} reasoning effort" if a.get("effort") else
+           " at your CLI's default reasoning effort" if ad.efforts else "")
+    knob = "model and reasoning effort" if ad.efforts else "model"
+    return (f"You run on {what}{eff}. Only the user can change your {knob}: in this group chat's "
+            "👥 Edit team panel. You can't switch it from the chat, and CLI commands like /model "
+            "or editing your CLI's config don't apply here; if asked, point the user to that panel.")
+
+
 def intro(bot, chat, folder=None):
     me, ad = agent(chat, bot), adapter_of(chat, bot)
     others = [a for a in chat["agents"] if a["id"] != bot]
@@ -638,6 +673,8 @@ def intro(bot, chat, folder=None):
         bits = [get_adapter(a["adapter"]).kind]
         if a["adapter"] == me["adapter"]:
             bits.append("a separate session of the same AI as you")
+        if model_name(a):
+            bits.append("model: " + model_name(a))
         if a.get("roles"):
             bits.append("role: " + ", ".join(role_names(chat, a["id"])))
         if a.get("focus"):
@@ -655,7 +692,7 @@ def intro(bot, chat, folder=None):
            "work only in your copy. It's a git worktree that shares the user's stash and branches: "
            "don't use git stash, and don't create, switch, delete or reset branches). "
            if folder else f"Project folder: {chat['folder']}. ")
-        + f"{permission_text(chat, bot, copy=bool(folder))}\n"
+        + f"{permission_text(chat, bot, copy=bool(folder))} {model_text(chat, bot)}\n"
         "Messages arrive labeled [User]"
         + (f" or with the sender's name ({labels}). Every AI gets each user message at the same "
            "time and answers independently; afterwards you may see the others' answers. "
@@ -928,7 +965,7 @@ def run_agent(chat, bot, prompt, level, folder=None, fresh=False):
 
     ctx = RunContext(
         folder=folder or chat["folder"], session=None if fresh else chat["sessions"].get(bot),
-        model=agent(chat, bot)["model"],
+        model=agent(chat, bot)["model"], effort=agent(chat, bot).get("effort"),
         sandbox=sandbox_ok(), state_dir=os.path.join(DATA_DIR, "sessions"),
         system_prompt=intro(bot, chat, folder), save_session=save_session,
         step=lambda text: step(chat, bot, text),
@@ -1024,6 +1061,9 @@ def note_changes(chat, bot):
     team = focus_text(chat, bot)
     if team:  # (only then: chats saved before focuses keep their old signature)
         sig.append(team)
+    runs_on = model_name(agent(chat, bot))
+    if runs_on:  # (likewise: chats on the default model keep their old signature)
+        sig.append("model: " + runs_on)
     with lock:
         told = chat.setdefault("told", {})
         before = told.get(bot)
@@ -1031,14 +1071,25 @@ def note_changes(chat, bot):
         told[bot] = sig
     if not changed:
         return ""
-    had = len(before) > 3 and "Your focus:" in before[3]
-    lifted = ("" if agent(chat, bot).get("focus") else
-              " You no longer have a focus or share your role: the whole task is yours again."
-              if not team and len(before) > 3 else
-              " You no longer have a focus of your own." if team and had else "")
-    return (f"[System]: Your role, focus or permissions changed. "
-            f"Role: {', '.join(role_names(chat, bot))}. "
-            f"{permission_text(chat, bot)}{lifted}\n\n")
+
+    def split(sg):  # -> (role/permission/focus part, "model: …" or "")
+        m = [x for x in sg if isinstance(x, str) and x.startswith("model: ")]
+        return [x for x in sg if x not in m], (m[0] if m else "")
+    (rest_before, model_before), (rest_now, model_now) = split(before), split(sig)
+    note = ""
+    if rest_before != rest_now:
+        had_team = len(rest_before) > 3
+        had = had_team and "Your focus:" in rest_before[3]
+        lifted = ("" if agent(chat, bot).get("focus") else
+                  " You no longer have a focus or share your role: the whole task is yours again."
+                  if not team and had_team else
+                  " You no longer have a focus of your own." if team and had else "")
+        note = (f"[System]: Your role, focus or permissions changed. "
+                f"Role: {', '.join(role_names(chat, bot))}. "
+                f"{permission_text(chat, bot)}{lifted}\n\n")
+    if model_before != model_now:
+        note += f"[System]: The user changed your model settings. {model_text(chat, bot)}\n\n"
+    return note
 
 
 def warning(chat, bot, level, files):
@@ -2610,8 +2661,9 @@ def step_split(chat, r):
 
 
 def set_agents(chat, specs):
-    """Change roles, permission overrides and focuses:
-    [{"id", "roles": [...], "level": None|level, "focus": None|text}]."""
+    """Change roles, permission overrides, focuses, models and efforts:
+    [{"id", "roles": [...], "level": None|level, "focus": None|text, "model"?, "effort"?}]
+    (model/effort left out: unchanged)."""
     if not isinstance(specs, list):
         raise ValueError("agents must be a list")
     changes = {}
@@ -2624,11 +2676,17 @@ def set_agents(chat, specs):
         level = sp.get("level") or None
         check_roles_and_level(a["adapter"], roles, level, a["name"])
         focus = clean_focus(sp.get("focus", a.get("focus")), a["name"])
-        changes[a["id"]] = (roles, level, focus)
+        try:
+            model, effort = clean_model(a["adapter"], sp.get("model", a.get("model")),
+                                        sp.get("effort", a.get("effort")))
+        except ValueError as e:
+            raise ValueError(f"{a['name']}: {e}")
+        changes[a["id"]] = (roles, level, focus, model, effort)
     with lock:
-        for aid, (roles, level, focus) in changes.items():
+        for aid, (roles, level, focus, model, effort) in changes.items():
             a = agent(chat, aid)
             a["roles"], a["level"], a["focus"] = roles, level, focus
+            a["model"], a["effort"] = model, effort
         save(chat)
 
 
@@ -2916,6 +2974,7 @@ class Handler(BaseHTTPRequestHandler):
                                                  "needs_model": getattr(a, "needs_model", False),
                                                  "api": not a.command,
                                                  "levels": list(a.levels),
+                                                 "efforts": list(a.efforts),
                                                  "notes": {lv: a.why_not(lv, True) for lv in LEVELS
                                                            if lv not in a.levels}}
                                                 for a in ADAPTERS.values()],

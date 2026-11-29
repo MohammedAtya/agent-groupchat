@@ -89,8 +89,14 @@ has ready-made team setups, everyday tips and fixes for common problems.
    independent copies (*Claude 1*, *Claude 2*), each with its own model if you like.
 
 A chat's agents are fixed when it's created: to change *who* is in it, start a new chat (save
-the old setup with **💾 Save as team** first). Roles, focus and permissions can be changed any
-time in the panel: **👥 Edit roles & permissions**.
+the old setup with **💾 Save as team** first). Roles, focus, permissions, **model** and
+**effort** can be changed any time in the panel: **👥 Edit team**.
+
+**Model and effort.** Each agent's card (**More ▾**) and **👥 Edit team** have a *Model* box (e.g.
+`gpt-6.2-astra`, `opus`; empty: what that AI's own settings say) and, for Claude, Codex and
+Antigravity, an *Effort* menu (low … max: how hard it thinks; higher is slower and costs more).
+A change applies from the agent's next reply, and the agent is told. Asking an agent in the chat
+to switch its model doesn't work: only these settings do, and the agents know to say so.
 
 ### Add an AI with an API key
 
@@ -227,7 +233,7 @@ until you press **Use this one**.
 | Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
 | Auto | auto mode: a classifier blocks risky actions | "approve for me": an automatic reviewer | – | – | – | – |
 
-- Under **👥 Edit roles & permissions** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
+- Under **👥 Edit team** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
   asks you to confirm.
 - **🔒 Talk-only lock** (in the panel) drops every agent to *Talk only* at once, and unlocking restores them.
 - Agents that can edit take turns (one at a time); read-only agents work in parallel.

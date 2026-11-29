@@ -69,6 +69,7 @@ class ClaudeAdapter(Adapter):
     name = "Claude"
     kind = "Anthropic's Claude Code"
     color = "#c96442"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     skill_syntax = "slash"
     command = ["claude"]
     levels = ("talk", "read", "edit", "work", "auto")
@@ -96,6 +97,8 @@ class ClaudeAdapter(Adapter):
         cmd += permissions(level, ctx.sandbox)
         if ctx.model:
             cmd += ["--model", ctx.model]
+        if ctx.effort:
+            cmd += ["--effort", ctx.effort]
         stdin = None
         if len(prompt) > base.ARGV_LIMIT:  # too long for the command line: `claude -p` reads stdin
             stdin = prompt

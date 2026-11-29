@@ -48,6 +48,7 @@ class CodexAdapter(Adapter):
                   "folders can appear in the project; they are sandbox mount points, not real "
                   "files, so don't report them as project contents.")
     skill_syntax = "dollar"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     command = ["codex"]
 
     def run(self, ctx, prompt, level):
@@ -55,6 +56,8 @@ class CodexAdapter(Adapter):
         conf = config(level)
         if ctx.model:
             conf += ["-c", f'model="{ctx.model}"']
+        if ctx.effort:
+            conf += ["-c", f'model_reasoning_effort="{ctx.effort}"']
         out = {"files": [], "usage": None}
 
         def on_event(ev):

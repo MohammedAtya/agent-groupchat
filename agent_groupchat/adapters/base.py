@@ -25,6 +25,7 @@ class RunContext:
     # stdin: text to send on standard input (long prompts, see ARGV_LIMIT).
     # It owns the process, so the user's Stop button and the timeout work for every agent.
     model: Optional[str] = None      # model for this agent, or None for the CLI's default
+    effort: Optional[str] = None     # reasoning effort (one of the adapter's `efforts`), or None
     sandbox: bool = False            # is the OS command sandbox (bubblewrap) working?
     state_dir: str = ""              # where an adapter may keep its own state (chat APIs: history)
 
@@ -41,6 +42,7 @@ class Adapter:
     kind = ""          # what it is, told to the other agents, e.g. "Anthropic's Claude Code"
     color = "#888888"  # accent color on the page
     intro_note = ""    # extra agent-specific sentence appended to this agent's intro
+    efforts = ()       # reasoning-effort levels its CLI takes, weakest first (empty: none)
     # Permission levels (see roles.LEVELS) this agent can really ENFORCE, which of them need
     # the OS sandbox, and caveats shown on the page. A level it can't enforce is never given:
     # the agent drops to the next lower level it can enforce.
