@@ -164,6 +164,9 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 
 - A plain message runs the roles in order: **Planner + Critic → ⏸️ your OK → Lead → Tester →
   Reviewer**. Roles nobody holds are skipped; agents without a role answer directly.
+- Planners, then Critics, take turns, so each one reads the plan so far and can answer what the
+  others asked. With more than one of them, the first Planner ends with **one final plan**: what
+  they agreed on, where they still disagree, and the questions for you.
 - After the plan, the chat waits: press **▶ Go ahead**, or reply to change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
   automatically (0–3 rounds, default 1), then it comes back to you.

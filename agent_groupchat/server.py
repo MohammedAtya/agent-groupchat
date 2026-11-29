@@ -1336,20 +1336,63 @@ def names_of(chat, ids):
     return ", ".join(n[:-1]) + " and " + n[-1] if len(n) > 1 else (n[0] if n else "")
 
 
+def plan_order(chat):
+    """The plan stage's turns: Planners first, then Critics (each in chat order)."""
+    who = stage_agents(chat, "plan")
+    return ([b for b in who if has_role(chat, b, "planner")]
+            + [b for b in who if not has_role(chat, b, "planner")])
+
+
+def plan_wrapper(chat, who):
+    """Who writes the final plan after the others' turns: the first Planner, when there's more
+    than one turn. None otherwise."""
+    lead = next((b for b in who if has_role(chat, b, "planner")), None)
+    return lead if lead and len(who) > 1 else None
+
+
+def plan_note(chat, bot, f, who, wrap=None, final=False):
+    """The plan stage takes turns (SPEC §6.1): each one reads the plan so far.
+    who: this round's turns, in order. wrap: who writes the final plan at the end (or None).
+    final: this is that last turn."""
+    leads = stage_agents(chat, "work")
+    start = "start" if len(leads) > 1 else "starts"
+    after = (f"the user reads the plan and says go (or replies) before {names_of(chat, leads)} "
+             f"{start} the work." if "await" in f["stages"] and leads else
+             f"{names_of(chat, leads)} {start} the work right after you." if leads else
+             "the user decides what happens next.")
+    if final:
+        others = names_of(chat, [b for b in who if b != bot])
+        return ("\n\n(Workflow · Planner, final plan: " + others + " added to the plan above. "
+                "Merge it all into ONE final plan for the user: what you agreed on, the numbered "
+                "steps and who does what. Say plainly where you still disagree, and end with the "
+                f"questions only the user can answer. Don't do the work: {after})")
+    rest = who[who.index(bot) + 1:] if bot in who else []
+    then = (("you write" if wrap == bot else f"{display(chat, wrap)} writes") + " the final plan"
+            if wrap else "")
+    adds = "add" if len(rest) > 1 else "adds"
+    nxt = (f" After you, {names_of(chat, rest)} {adds} to it" + (f", then {then}." if wrap else ".")
+           if rest else f" Then {then}." if wrap else "")
+    nxt += " After that, " if nxt else " Then "
+    reply = " If an agent above asked you something, answer it." if who and bot != who[0] else ""
+    lead = next((b for b in who if has_role(chat, b, "planner")), None)
+    if has_role(chat, bot, "planner"):
+        if bot == lead or not lead:
+            return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
+                    "request and list any questions that must be answered first. Don't do the "
+                    f"work.{nxt}{after})")
+        return (f"\n\n(Workflow · Planner: {display(chat, lead)} proposed a plan above. Build on it "
+                "instead of writing a new one: add what's missing and fix what's wrong, in a few "
+                f"points.{reply} Don't do the work.{nxt}{after})")
+    return ("\n\n(Workflow · Critic: challenge the user's latest request and the plan above: "
+            "risks, wrong assumptions, what's missing. Be brief and specific." + reply
+            + f" Don't do the work.{nxt}{after})")
+
+
 def stage_note(chat, bot, stage, f):
     leads = stage_agents(chat, "work")
     if stage == "plan":
-        after = (f"the user reads the plan and says go (or replies) before {names_of(chat, leads)} "
-                 "start the work." if "await" in f["stages"] and leads else
-                 f"{names_of(chat, leads)} start the work right after you." if leads else
-                 "the user decides what happens next.")
-        if has_role(chat, bot, "planner"):
-            return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
-                    "request and list any questions that must be answered first. Don't do the "
-                    f"work: {after})")
-        return ("\n\n(Workflow · Critic: challenge the user's latest request and any plan above: "
-                "risks, wrong assumptions, what's missing. Be brief and specific. Don't do the "
-                f"work: {after})")
+        who = plan_order(chat)
+        return plan_note(chat, bot, f, who, plan_wrapper(chat, who))
     checkers = stage_agents(chat, "test") + stage_agents(chat, "review")
     focus = agent(chat, bot).get("focus")
     if stage == "work":
@@ -1470,6 +1513,27 @@ def go_ahead(chat):
         return True
 
 
+def run_plan(chat, f, who, opts, final=True):
+    """The plan stage: Planners, then Critics, one at a time, so each reads the plan so far and
+    can answer what the ones before it asked. With more than one turn, the first Planner then
+    merges it all into one final plan. final=False (a Retry of one reply): no final plan."""
+    wrap = plan_wrapper(chat, who) if final else None
+    res = {}
+
+    def going_on():
+        with lock:
+            return chat.get("flow") is f and chat["id"] not in halted
+    for b in who:
+        if not going_on():
+            return True  # stopped, or a new message replaced this flow (step_flow sees it)
+        res[b] = ask(chat, b, plan_note(chat, b, f, who, wrap), **opts[b])
+    spoke = [b for b in who if res.get(b) not in (None, PASS) and outcome(res[b]) == "done"]
+    if wrap and going_on() and any(b != wrap for b in spoke):
+        res["final"] = ask(chat, wrap, plan_note(chat, wrap, f, spoke, final=True),
+                           **{**opts[wrap], "force": True})
+    return any(r not in (None, PASS) and outcome(r) == "done" for r in res.values())
+
+
 def run_stage(chat, f, stage):
     """Ask the agents of one stage. -> False if the flow can't go on (e.g. every Lead failed)."""
     who = stage_agents(chat, stage)
@@ -1482,6 +1546,8 @@ def run_stage(chat, f, stage):
     def role_name(b):
         return next((r.name for r in role_list(chat, b) if r.stage == stage), "")
     opts = {b: {"role": role_name(b), "stage": stage, "force": stage != "plan"} for b in who}
+    if stage == "plan":
+        return run_plan(chat, f, [b for b in plan_order(chat) if b in who], opts, final=not only)
     # each note is written when that agent's turn starts (a Lead's lists the earlier Leads' files)
     notes = {b: (lambda b=b: stage_note(chat, b, stage, f)) for b in who}
     res = parallel(chat, who, extras=notes, opts=opts)

@@ -186,6 +186,58 @@ class PlanPause(ChatTest):
         self.assertIsNone(c["flow"])
         self.assertFalse(srv.go_ahead(c))
 
+    def test_planners_and_critics_take_turns_then_one_final_plan(self):
+        self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL: one plan"},
+                   {"if": "(Workflow · Critic", "reply": "CRITIC: too big"},
+                   {"if": "Build on it", "reply": "SECOND: add tests"},
+                   {"if": "(Workflow · Planner: propose", "reply": "FIRST: 1. build"})
+        # in the team the Critic comes first: it still speaks after the Planners
+        c = self.chat(agents=[a("claude", "critic"), a("claude", "planner"), a("codex", "planner"),
+                              a("claude", "lead")])
+        self.send(c, "build it")
+        self.assertEqual([m["who"] for m in self.replies(c)],
+                         ["claude-2", "codex", "claude-1", "claude-2"])
+        self.assertEqual(self.replies(c)[-1]["text"], "FINAL: one plan")
+        prompts = [r["argv"][-1] for r in self.calls()]
+        self.assertIn("then you write the final plan", prompts[0])
+        self.assertIn("FIRST: 1. build", prompts[1])  # the second Planner read the first plan
+        self.assertIn("Claude 2 proposed a plan above", prompts[1])
+        self.assertIn("SECOND: add tests", prompts[2])  # the Critic read both
+        self.assertIn("If an agent above asked you something, answer it", prompts[2])
+        self.assertIn("Codex and Claude 1 added to the plan above", prompts[3])
+        self.assertIn("CRITIC: too big", prompts[3])
+        self.assertTrue(c["flow"]["waiting"])
+        self.assertEqual(c["messages"][0]["status"]["claude-3"], "waiting")  # the Lead waits
+
+    def test_one_planner_alone_writes_no_second_plan(self):
+        c = self.make()
+        self.send(c, "build it")
+        self.assertEqual(len(self.replies(c)), 1)
+        self.assertNotIn("final plan", self.calls()[0]["argv"][-1])
+
+    def test_no_final_plan_when_the_others_failed(self):
+        self.rules({"if": "(Workflow · Critic", "exit": 1, "reply": "boom"})
+        c = self.chat(agents=[a("claude", "planner"), a("codex", "critic"), a("claude", "lead")])
+        self.send(c, "build it")
+        self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1", "codex"])
+        self.assertFalse(any("final plan:" in r["argv"][-1] for r in self.calls()))
+
+    def test_stop_ends_the_turns(self):
+        c = self.chat(agents=[a("claude", "planner"), a("codex", "critic"), a("claude", "lead")])
+        srv.post_user_message(c, "build it")
+        real = srv.ask
+
+        def ask_then_stop(chat, bot, *args, **kw):
+            out = real(chat, bot, *args, **kw)
+            srv.halted.add(chat["id"])  # Stop pressed while the first one answered
+            return out
+        srv.ask = ask_then_stop
+        try:
+            srv.worker(c)
+        finally:
+            srv.ask = real
+        self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1"])
+
     def test_reply_while_waiting_goes_back_to_the_planner(self):
         c = self.make()
         self.send(c, "build it")
