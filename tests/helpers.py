@@ -36,6 +36,11 @@ from agent_groupchat.adapters import BUILTIN  # noqa: E402
 # (tests/bin/claude etc. are the same as shell scripts, for trying the page by hand).
 for _a in BUILTIN:
     _a.command = [sys.executable, FAKE, _a.id]
+# Antigravity fetches its model list (`agy models`) in the background when a model is checked.
+# In tests that run would land in the fake's call log at a random moment and could be taken for
+# the agent's own run, so it counts as fetched already (an empty list: any name passes).
+from agent_groupchat.adapters.antigravity import AntigravityAdapter  # noqa: E402
+AntigravityAdapter._models.update(at=float("inf"), list=[], busy=False)
 
 
 class ChatTest(unittest.TestCase):
