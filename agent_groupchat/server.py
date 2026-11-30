@@ -251,13 +251,46 @@ def parse_agents(specs):
     return out
 
 
+def model_words(text):
+    """'GPT-6.2 Sol' -> ({'gpt', 'sol'}, [6, 2]): its words, and its numbers in order."""
+    low = str(text).lower()
+    return set(re.findall(r"[a-z]+", low)), [int(n) for n in re.findall(r"\d+", low)]
+
+
+def match_model(ad, typed):
+    """What the user typed -> the model id its CLI takes, from the models the CLI lists:
+    'gpt-6.2-sol' as is, 'GPT-6.2-Sol' or 'sol 6.2' -> 'gpt-6.2-sol'. A name the list doesn't
+    know (a newer model) passes as typed, if it looks like a name. Raises ValueError."""
+    known = ad.models()
+    exact = next((m["id"] for m in known if typed.lower() in (m["id"].lower(), m["name"].lower())), None)
+    if exact:
+        return exact
+    words, nums = model_words(typed)
+    found = []
+    for m in known:  # every word in it, and the same numbers (so 'sol 6' isn't gpt-6.2-sol)
+        w, n = model_words(m["id"])
+        w2, _ = model_words(m["name"])
+        if words and words <= (w | w2) and (not nums or nums == n) and m["id"] not in found:
+            found.append(m["id"])
+    if len(found) == 1:
+        return found[0]
+    if len(found) > 1:
+        raise ValueError(f"{typed!r} could be {', '.join(found[:8])}. Pick one.")
+    if MODEL_RE.match(typed):
+        return typed
+    if known:
+        raise ValueError(f"{ad.name} has no model {typed!r}. Pick one from the list, e.g. "
+                         f"{', '.join(m['id'] for m in known[:4])}.")
+    raise ValueError(f"Model name {typed!r} looks wrong (letters, digits, . : / @ - _ only).")
+
+
 def clean_model(adapter, model, effort):
     """An agent's model and reasoning effort from the page -> (model or None, effort or None).
     Raises ValueError."""
     ad = ADAPTERS[adapter]
     model = str(model or "").strip()
-    if model and not MODEL_RE.match(model):
-        raise ValueError(f"Model name {model!r} looks wrong (letters, digits, . : / @ - _ only).")
+    if model:
+        model = match_model(ad, model)
     if not model and getattr(ad, "needs_model", False):
         raise ValueError(f"{ad.name} needs a model name, e.g. sonnet, gpt-4.1 or ollama_chat/llama3.1.")
     effort = str(effort or "").strip().lower() or None
@@ -3033,6 +3066,7 @@ class Handler(BaseHTTPRequestHandler):
                                                  "api": not a.command,
                                                  "levels": list(a.levels),
                                                  "efforts": list(a.efforts),
+                                                 "models": a.models(),
                                                  "notes": {lv: a.why_not(lv, True) for lv in LEVELS
                                                            if lv not in a.levels}}
                                                 for a in ADAPTERS.values()],

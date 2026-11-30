@@ -91,6 +91,12 @@ Claude and Codex become the first two adapters and must behave **exactly as they
 - Every agent's intro says what it runs on (or "your CLI's default model") and that only the user changes it, in
   **👥 Edit team**: not `/model` or the CLI's config, which don't apply to a CLI the group chat starts. The roster
   of the other agents names their model and effort when set.
+- **Model names:** each adapter lists the models its CLI takes (Claude: its aliases and full names; Codex: the
+  models in its own `models_cache.json` that it shows; Antigravity: `agy models`, fetched in the background and kept
+  an hour). The page suggests them in the Model box. What the user types is matched to one: the exact id or display
+  name, else every word in it plus the same numbers in order (`sol 6.2` → `gpt-6.2-sol`, `sol 6` → `gpt-6-sol`).
+  Several matches: an error lists them. None: a name that looks like one passes as typed (a model newer than the
+  list); otherwise an error names some of the listed models.
 
 ### 3.4 Where agents are configured
 - `~/.agent-groupchat/config.json`, **plus** a settings page that edits that same file.

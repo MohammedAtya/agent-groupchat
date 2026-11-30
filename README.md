@@ -93,7 +93,8 @@ the old setup with **💾 Save as team** first). Roles, focus, permissions, **mo
 **effort** can be changed any time in the panel: **👥 Edit team**.
 
 **Model and effort.** Each agent's card (**More ▾**) and **👥 Edit team** have a *Model* box (e.g.
-`gpt-6.2-astra`, `opus`; empty: what that AI's own settings say) and, for Claude, Codex and
+`gpt-6.2-astra`, `opus`; empty: what that AI's own settings say). It suggests the models that AI
+lists while you type, and understands part of a name: `sol 6.2` is saved as `gpt-6.2-sol` and, for Claude, Codex and
 Antigravity, an *Effort* menu (low … max: how hard it thinks; higher is slower and costs more).
 A change applies from the agent's next reply, and the agent is told. Asking an agent in the chat
 to switch its model doesn't work: only these settings do, and the agents know to say so.

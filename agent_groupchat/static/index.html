@@ -1439,6 +1439,17 @@ function choicesFor(adapterId) {  // {level: '' if this AI can enforce it, else 
   return Object.fromEntries(Object.keys(levelNames).map(lv =>
     [lv, (a.levels || []).includes(lv) ? '' : ((a.notes || {})[lv] || "this AI can't do that")]));
 }
+function modelInput(input, adapterId) {  // suggests the AI's real model names while you type
+  const models = (adapters.find(x => x.id === adapterId) || {}).models || [];
+  if (!models.length) return input;
+  let dl = document.getElementById('models-' + adapterId);
+  if (!dl) { dl = document.createElement('datalist'); dl.id = 'models-' + adapterId; document.body.append(dl); }
+  dl.textContent = '';
+  for (const m of models) { const o = document.createElement('option'); o.value = m.id; o.label = m.name; dl.append(o); }
+  input.setAttribute('list', dl.id);
+  input.title = `Pick from the list or type part of a name (e.g. "${models[0].name}")`;
+  return input;
+}
 function effortSelect(adapterId, value) {  // the AI's reasoning-effort menu, or null if it has none
   const efforts = (adapters.find(x => x.id === adapterId) || {}).efforts || [];
   if (!efforts.length) return null;
@@ -1552,6 +1563,7 @@ function openTeam() {
     const md = document.createElement('input'); md.className = 'model'; md.maxLength = 80; md.value = a.model || '';
     md.placeholder = info.needs_model ? 'model (required)' : 'model: default';
     md.title = 'Model, e.g. gpt-6.2-astra or opus. Empty: what its own CLI settings say.';
+    modelInput(md, a.adapter);
     const ef = effortSelect(a.adapter, a.effort);
     n.append(md); if (ef) n.append(ef);
     tr._model = () => md.value.trim(); tr._effort = () => ef ? ef.value : '';
@@ -1660,6 +1672,7 @@ function agentRow(spec = {}) {
   const cells = rolePermCells(choicesFor(ad), spec.roles, spec.level, '', spec.focus);
   const md = document.createElement('input'); md.maxLength = 80; md.value = spec.model || '';
   md.placeholder = info.needs_model ? 'required' : "the CLI's default";
+  modelInput(md, ad);
   const det = document.createElement('details');
   const sum = document.createElement('summary'), sumText = document.createElement('span'), more = document.createElement('b');
   more.textContent = 'More ▾'; sum.append(sumText, more);

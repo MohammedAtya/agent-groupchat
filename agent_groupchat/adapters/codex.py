@@ -1,4 +1,5 @@
 """OpenAI Codex CLI (`codex exec --json`)."""
+import json
 import os
 import re
 import tempfile
@@ -109,6 +110,17 @@ class CodexAdapter(Adapter):
         if why:
             return f"({why})", meta
         return (text or error_text(None, err, code)), meta
+
+    def models(self):
+        """The models Codex itself lists (its own cache of them), e.g. gpt-6.2-sol."""
+        home = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
+        try:
+            with open(os.path.join(home, "models_cache.json"), encoding="utf-8") as f:
+                items = json.load(f).get("models") or []
+        except (OSError, ValueError, AttributeError):
+            return []
+        return [{"id": m["slug"], "name": m.get("display_name") or m["slug"]} for m in items
+                if isinstance(m, dict) and m.get("slug") and m.get("visibility", "list") == "list"]
 
     def resume_hint(self, session):
         return f"codex resume {session}"

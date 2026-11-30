@@ -147,6 +147,15 @@ class ClaudeAdapter(Adapter):
             return text, meta
         return error_text(text, err, code), meta
 
+    def models(self):
+        # `claude --model` takes an alias for the latest of a family, or a full name
+        return [{"id": "fable", "name": "Fable (latest)"}, {"id": "opus", "name": "Opus (latest)"},
+                {"id": "sonnet", "name": "Sonnet (latest)"}, {"id": "haiku", "name": "Haiku (latest)"},
+                {"id": "claude-fable-5-2", "name": "Fable 5.2"},
+                {"id": "claude-opus-5-5", "name": "Opus 5.5"},
+                {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5"},
+                {"id": "claude-haiku-5-5", "name": "Haiku 5.5"}]
+
     def resume_hint(self, session):
         return f"claude -r {session}"
 

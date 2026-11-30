@@ -24,6 +24,8 @@ os.environ["AGENT_GROUPCHAT_HOME"] = DATA
 LEGACY = os.path.realpath(tempfile.mkdtemp(prefix="gc-test-legacy-"))  # never the real ~/groupchat
 os.environ["AGENT_GROUPCHAT_LEGACY"] = LEGACY
 os.environ["GROUPCHAT_PORT"] = str(_free_port())
+# Codex's own folder (its list of models): a throwaway one, never the real ~/.codex
+os.environ["CODEX_HOME"] = os.path.realpath(tempfile.mkdtemp(prefix="gc-test-codex-"))
 sys.path.insert(0, ROOT)
 
 from agent_groupchat import platform_support as plat  # noqa: E402

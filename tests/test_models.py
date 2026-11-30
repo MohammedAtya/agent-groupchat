@@ -1,6 +1,7 @@
 """An agent's model and reasoning effort: set per agent (also in an open chat), passed to its CLI,
 and told to the agent, so it doesn't guess its model or send the user to /model."""
 import json
+import os
 import unittest
 
 from tests.helpers import ChatTest, srv
@@ -38,6 +39,59 @@ class Effort(ChatTest):
     def test_saved_team_keeps_the_effort(self):
         team = srv.check_team({"name": "t", "agents": [{"adapter": "codex", "effort": "High"}]})
         self.assertEqual(team["agents"][0]["effort"], "high")
+
+
+CODEX_MODELS = {"models": [
+    {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "visibility": "list"},
+    {"slug": "gpt-6.2-astra", "display_name": "GPT-6.2-Astra", "visibility": "list"},
+    {"slug": "gpt-6-sol", "display_name": "GPT-6-Sol", "visibility": "list"},
+    {"slug": "gpt-6-astra", "display_name": "GPT-6-Astra", "visibility": "list"},
+    {"slug": "codex-auto-review", "display_name": "Codex Auto Review", "visibility": "hide"}]}
+
+
+class TypedModelNames(ChatTest):
+    """You type 'sol 6.2'; Codex needs 'gpt-6.2-sol'."""
+    def setUp(self):
+        super().setUp()
+        self.cache = os.path.join(os.environ["CODEX_HOME"], "models_cache.json")
+        with open(self.cache, "w", encoding="utf-8") as f:
+            json.dump(CODEX_MODELS, f)
+        self.addCleanup(os.remove, self.cache)
+
+    def model(self, typed, adapter="codex"):
+        return srv.parse_agents([{"adapter": adapter, "model": typed}])[0]["model"]
+
+    def test_codex_lists_its_shown_models(self):
+        self.assertEqual([m["id"] for m in srv.ADAPTERS["codex"].models()],
+                         ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-sol", "gpt-6-astra"])
+
+    def test_part_of_a_name_finds_the_model(self):
+        for typed in ["sol 6.2", "6.2 sol", "GPT-6.2-Sol", "gpt-6.2-sol", "Sol 6.2"]:
+            with self.subTest(typed):
+                self.assertEqual(self.model(typed), "gpt-6.2-sol")
+        self.assertEqual(self.model("sol 6"), "gpt-6-sol")  # not 6.2: the numbers must match
+        self.assertEqual(self.model("opus 5.5", "claude"), "claude-opus-5-5")
+        self.assertEqual(self.model("opus", "claude"), "opus")
+
+    def test_more_than_one_match_asks_to_pick(self):
+        with self.assertRaisesRegex(ValueError, "'astra' could be gpt-6.2-astra, gpt-6-astra"):
+            self.model("astra")
+
+    def test_no_match(self):
+        with self.assertRaisesRegex(ValueError, "Codex has no model 'sol 9'. Pick one from the list"):
+            self.model("sol 9")
+        self.assertEqual(self.model("gpt-7-nova"), "gpt-7-nova")  # newer than the list: as typed
+
+    def test_in_an_open_chat_too(self):
+        c = self.chat(agents=["codex"])
+        srv.set_agents(c, [{"id": "codex", "roles": [], "model": "sol 6.2", "effort": "high"}])
+        self.assertEqual(srv.agent(c, "codex")["model"], "gpt-6.2-sol")
+
+    def test_no_list_no_guessing(self):
+        os.remove(self.cache)
+        self.addCleanup(lambda: open(self.cache, "w").close())  # (for the cleanup above)
+        with self.assertRaisesRegex(ValueError, "looks wrong"):
+            self.model("sol 6.2")
 
 
 class ToldToTheAgent(ChatTest):
@@ -106,6 +160,8 @@ class OverHttp(HttpBase):
         ads = {a["id"]: a["efforts"] for a in json.loads(body)["adapters"]}
         self.assertIn("high", ads["codex"])
         self.assertEqual(ads["gemini"], [])
+        models = {a["id"]: a["models"] for a in json.loads(body)["adapters"]}
+        self.assertIn({"id": "opus", "name": "Opus (latest)"}, models["claude"])
 
 
 if __name__ == "__main__":
