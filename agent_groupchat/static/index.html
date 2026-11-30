@@ -82,6 +82,22 @@
   #team .roles label { display:inline-flex; gap:3px; align-items:center; margin:0 8px 2px 0; color:var(--text);
                        font-size:12px; }
   #team .roles input { width:auto; margin:0; }
+  #team .mv { display:flex; gap:3px; margin-bottom:3px; }
+  #team .mv button { padding:0 7px; font-size:12px; line-height:18px; cursor:pointer; color:var(--text);
+                     background:var(--panel); border:1px solid var(--border); border-radius:5px; }
+  #team .mv button:hover:not(:disabled) { background:var(--hover); }
+  #team .mv button:disabled { opacity:.3; cursor:default; }
+  #team .no { opacity:.6; }
+  #team tr.gone td > *:not(:first-child):not(.gone-note), #team tr.gone .no, #team tr.gone b { opacity:.35; }
+  #team tr.gone b { text-decoration:line-through; }
+  #team .gone-note { font-size:12px; color:var(--warn); margin-top:4px; }
+  #team .mv button.rm { margin-left:auto; }
+  #team .newtag { font-size:11px; color:var(--user); }
+  #team input.newname { width:100%; font-weight:600; padding:3px 6px; }
+  #teamAddRow { margin:8px 0 4px; gap:6px; }
+  #team #teamAddRow select { flex:0 1 220px; width:auto; min-width:140px; }
+  #team #teamAddRow button { flex:0 0 auto; white-space:nowrap; }
+  #team td input.model, #team td select.effort { display:block; width:100%; margin-top:5px; padding:3px 6px; font-size:12px; }
   #team select { width:100%; padding:4px 6px; }
   #team .note { font-size:11px; color:var(--muted); margin-top:3px; }
   #team .note.up { color:var(--warn); } #team .note.lim { color:#c33; }
@@ -500,7 +516,7 @@
       <option value="2">2</option><option value="3">3</option></select></div>
   <h3>Actions</h3>
   <div class="pact">
-    <button type="button" id="teamBtn" title="Roles, focus and permissions of the agents in this chat">👥 Edit roles &amp; permissions</button>
+    <button type="button" id="teamBtn" title="Who is in this chat, their order, roles, permissions, models and effort">👥 Edit team</button>
     <button type="button" id="renameBtn">✏️ Rename chat</button>
     <button type="button" id="compact" title="Summarize this chat and continue in fresh sessions from the summary (cheaper replies)">🗜 Compact chat</button>
     <button type="button" id="export" title="Download this chat as Markdown">⬇ Export as Markdown</button>
@@ -608,10 +624,14 @@
 
 <dialog id="team">
   <form method="dialog">
-    <h2>Team: roles and permissions</h2>
+    <h2>Team: roles, permissions and models</h2>
     <table><tbody id="teamRows"></tbody></table>
+    <div class="inline" id="teamAddRow"><select id="teamAddAI" title="Which AI to add"></select>
+      <button type="button" id="teamAdd" title="Add another agent to this chat: it reads the chat so far on its first turn">+ Add agent</button></div>
     <div class="overlaps" id="teamOverlap"></div>
-    <div class="hint">An agent can hold several roles; it gets the highest default permission of them.
+    <div class="hint"><b>↑ ↓</b> set the order they take turns in (planning, and answering a question one by one);
+      <b>✕</b> takes an agent out of the chat, <b>+ Add agent</b> brings in another (it reads the chat so far). Save to use it.
+      An agent can hold several roles; it gets the highest default permission of them.
       Agents that share a role should each get a different focus (e.g. backend / frontend).
       Greyed-out permissions can't be enforced for that AI. ⚠ = raised above its role's default.</div>
     <div class="inline"><input id="teamName" placeholder="Save this setup as a team, e.g. Claude builds, Codex reviews" maxlength="40">
@@ -692,10 +712,10 @@ function showAgents() {  // the panel's Team cards + the faces shown in the head
     const act = (c.activity || {})[a.id];
     if (act) { const steps = act.steps || []; d.append(' · ' + (steps.length ? steps[steps.length - 1] : 'thinking…')); }
     card.append(n, d);
-    card.title = `@${a.id}` + (a.model ? ` · model ${a.model}` : '') +
+    card.title = `@${a.id}` + (a.model ? ` · model ${a.model}` : '') + (a.effort ? ` · ${a.effort} effort` : '') +
       (p.raised ? `\n⚠ raised above its role's default (${levelNames[p.default]})` : '') +
       (p.limited ? `\nWould have ${levelNames[p.requested]}, but it ${p.limited}.` : '') +
-      (p.locked ? '\n🔒 Talk-only lock is on' : '') + '\nClick to change roles and permissions';
+      (p.locked ? '\n🔒 Talk-only lock is on' : '') + '\nClick to change roles, permissions or model';
     card.onclick = openTeam;
     box.append(card);
     const f = avatar(a.id, st); f.title = `${a.name} · ${roleText(a)}${STATUS_TEXT[st] ? ' · ' + STATUS_TEXT[st] : ''}`;
@@ -812,7 +832,7 @@ async function refresh() {
   $('title').textContent = c.title;
   chat = c; agentList = c.agents || []; colors = c.colors || {}; aliasMap = c.aliases || {};
   perm = c.perm || {};
-  names = {user:'You'}; agentList.forEach(a => { names[a.id] = a.name; });
+  names = {user:'You'}; [...(c.former || []), ...agentList].forEach(a => { names[a.id] = a.name; });
   showAgents(); showFlow();
   $('rounds').value = String(c.rounds); $('fixRounds').value = String(c.fix_rounds ?? 1);
   $('fixCtl').hidden = !agentList.some(a => (a.roles || []).includes('lead'));
@@ -1431,6 +1451,29 @@ function choicesFor(adapterId) {  // {level: '' if this AI can enforce it, else 
   return Object.fromEntries(Object.keys(levelNames).map(lv =>
     [lv, (a.levels || []).includes(lv) ? '' : ((a.notes || {})[lv] || "this AI can't do that")]));
 }
+function modelInput(input, adapterId) {  // suggests the AI's real model names while you type
+  const models = (adapters.find(x => x.id === adapterId) || {}).models || [];
+  if (!models.length) return input;
+  let dl = document.getElementById('models-' + adapterId);
+  if (!dl) { dl = document.createElement('datalist'); dl.id = 'models-' + adapterId; document.body.append(dl); }
+  dl.textContent = '';
+  for (const m of models) { const o = document.createElement('option'); o.value = m.id; o.label = m.name; dl.append(o); }
+  input.setAttribute('list', dl.id);
+  input.title = `Pick from the list or type part of a name (e.g. "${models[0].name}")`;
+  return input;
+}
+function effortSelect(adapterId, value) {  // the AI's reasoning-effort menu, or null if it has none
+  const efforts = (adapters.find(x => x.id === adapterId) || {}).efforts || [];
+  if (!efforts.length) return null;
+  const sel = document.createElement('select'); sel.className = 'effort';
+  sel.title = 'Reasoning effort: how hard it thinks before answering (higher = slower and costlier)';
+  for (const e of ['', ...efforts]) {
+    const o = document.createElement('option'); o.value = e;
+    o.textContent = 'effort: ' + (e || 'default'); sel.append(o);
+  }
+  sel.value = efforts.includes(value) ? value : '';
+  return sel;
+}
 function rolePermCells(choices, roleIds, level, limited, focus) {
   const rc = document.createElement('td'); rc.className = 'roles';
   for (const r of roles.filter(r => r.id !== 'participant')) {
@@ -1511,37 +1554,117 @@ function openTeam() {
   teamGen++;
   const rows = $('teamRows'); rows.textContent = '';
   $('teamErr').textContent = ''; $('teamMsg').textContent = ''; $('teamName').value = '';
-  for (const a of agentList) {
-    const p = perm[a.id] || {}, tr = document.createElement('tr'); tr.dataset.id = a.id;
-    const n = document.createElement('td'); n.style.width = '22%';
-    const b = document.createElement('b'); b.style.color = colorOf(a.id); b.textContent = a.name; n.append(b);
-    const cells = rolePermCells(p.choices || choicesFor(a.adapter), a.roles, a.level, p.limited, a.focus);
-    tr._cells = cells; tr.append(n, cells.rc, cells.pc); rows.append(tr);
+  for (const a of agentList) rows.append(teamRow(a));
+  const pick = $('teamAddAI'); pick.textContent = '';
+  for (const ad of adapters.filter(x => x.installed)) {
+    const o = document.createElement('option'); o.value = ad.id; o.textContent = ad.name; pick.append(o);
   }
+  $('teamAddRow').hidden = !pick.options.length;
+  renumber();
   watchOverlaps(rows, $('teamOverlap'), teamSpecs);
   $('team').showModal();
 }
-const teamSpecs = () => teamRowsNow().map(x =>
-  ({adapter: agentOf(x.id).adapter, name: agentOf(x.id).name, roles: x.roles, focus: x.focus}));
-const teamRowsNow = () => [...$('teamRows').children].map(tr =>
-  ({id: tr.dataset.id, roles: tr._cells.roles(), level: tr._cells.level(), focus: tr._cells.focus()}));
+// One agent's row in 👥 Edit team. a: an agent of the chat, or {adapter} for one being added.
+function teamRow(a, isNew = false) {
+  const rows = $('teamRows'), p = (!isNew && perm[a.id]) || {}, tr = document.createElement('tr');
+  if (isNew) { tr.dataset.adapter = a.adapter; tr.dataset.new = '1'; } else tr.dataset.id = a.id;
+  const n = document.createElement('td'); n.style.width = '22%';
+  const color = isNew ? (adapterColors[a.adapter] || '#888') : colorOf(a.id);
+  let label;
+  if (isNew) {  // a name box: empty gives the next free name (e.g. Codex 3)
+    label = document.createElement('input'); label.className = 'newname'; label.maxLength = 40;
+    label.placeholder = `${adapterNames[a.adapter] || a.adapter} (new)`; label.style.color = color;
+    label.title = 'Name (optional): empty gives the next free one, e.g. Codex 3';
+    tr._name = () => label.value.trim();
+  } else {
+    label = document.createElement('b'); label.style.color = color; label.textContent = a.name;
+  }
+  const mv = document.createElement('span'); mv.className = 'mv';  // ↑ ↓: the order they take turns in
+  for (const [t, up] of [['↑', true], ['↓', false]]) {
+    const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = t;
+    btn.title = up ? 'Move up: takes its turn earlier' : 'Move down: takes its turn later';
+    btn.onclick = () => {
+      const other = up ? tr.previousElementSibling : tr.nextElementSibling;
+      if (other) rows.insertBefore(tr, up ? other : other.nextElementSibling);
+      renumber();
+    };
+    mv.append(btn);
+  }
+  const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'rm';
+  rm.textContent = '✕'; rm.title = isNew ? "Don't add it" : 'Remove from this chat (its messages stay)';
+  const gone = document.createElement('div'); gone.className = 'gone-note'; gone.hidden = true;
+  gone.textContent = 'Will be removed when you Save (its messages stay).';
+  rm.onclick = () => {
+    if (isNew) { tr.remove(); renumber(); rows.dispatchEvent(new Event('change')); return; }
+    const out = tr.classList.toggle('gone');
+    rm.textContent = out ? '↶' : '✕'; rm.title = out ? 'Keep it' : 'Remove from this chat (its messages stay)';
+    gone.hidden = !out; renumber(); rows.dispatchEvent(new Event('change'));
+  };
+  mv.append(rm);
+  const no = document.createElement('span'); no.className = 'no';
+  n.append(mv, no, label);
+  if (isNew) { const tag = document.createElement('span'); tag.className = 'newtag'; tag.textContent = ' new'; n.append(tag); }
+  const info = adapters.find(x => x.id === a.adapter) || {};
+  const md = document.createElement('input'); md.className = 'model'; md.maxLength = 80; md.value = a.model || '';
+  md.placeholder = info.needs_model ? 'model (required)' : 'model: default';
+  md.title = 'Model, e.g. gpt-6.2-astra or opus. Empty: what its own CLI settings say.';
+  modelInput(md, a.adapter);
+  const ef = effortSelect(a.adapter, a.effort);
+  n.append(md); if (ef) n.append(ef); n.append(gone);
+  tr._model = () => md.value.trim(); tr._effort = () => ef ? ef.value : '';
+  const cells = rolePermCells(p.choices || choicesFor(a.adapter), a.roles, a.level, p.limited, a.focus);
+  tr._cells = cells; tr.append(n, cells.rc, cells.pc);
+  return tr;
+}
+$('teamAdd').onclick = () => {
+  const ad = $('teamAddAI').value;
+  if (!ad) return;
+  const tr = teamRow({adapter: ad, roles: [], level: null, focus: null}, true);
+  $('teamRows').append(tr); renumber(); $('teamRows').dispatchEvent(new Event('change'));
+  tr.querySelector('input.newname').focus();
+};
+function renumber() {  // "1." "2." … before the names: the turn order; the ends can't move further
+  const trs = [...$('teamRows').children];
+  let k = 0;
+  trs.forEach((tr, i) => {
+    tr.querySelector('.no').textContent = tr.classList.contains('gone') ? '' : `${++k}. `;
+    const [up, down] = tr.querySelectorAll('.mv button');
+    up.disabled = i === 0; down.disabled = i === trs.length - 1;
+  });
+}
+const teamTrs = () => [...$('teamRows').children];
+const rowName = tr => tr.dataset.new ? (tr._name() || `a new ${adapterNames[tr.dataset.adapter]}`) : names[tr.dataset.id];
+// the agents as they'll be after Save (for the overlap warnings and 💾 Save as team)
+const teamSpecs = () => teamTrs().filter(tr => !tr.classList.contains('gone')).map(tr => {
+  const a = tr.dataset.new ? {adapter: tr.dataset.adapter, name: tr._name()} : agentOf(tr.dataset.id);
+  return {adapter: a.adapter, name: a.name, model: tr._model(), effort: tr._effort(),
+          roles: tr._cells.roles(), level: tr._cells.level(), focus: tr._cells.focus()};
+});
+// what Save sends: changes, {adapter…} for a new agent, {id, remove} for one taken out
+const teamRowsNow = () => teamTrs().map(tr => {
+  if (tr.classList.contains('gone')) return {id: tr.dataset.id, remove: true};
+  const x = {roles: tr._cells.roles(), level: tr._cells.level(), focus: tr._cells.focus(),
+             model: tr._model(), effort: tr._effort()};
+  return tr.dataset.new ? {adapter: tr.dataset.adapter, name: tr._name(), ...x} : {id: tr.dataset.id, ...x};
+});
 $('teamBtn').onclick = openTeam;
 $('teamSave').onclick = async e => {
   e.preventDefault();
-  const agents = teamRowsNow();
-  if (!confirmAuto(agents.filter(a => a.level === 'auto' && agentOf(a.id).level !== 'auto')
-                         .map(a => names[a.id]))) return;
+  const agents = teamRowsNow(), trs = teamTrs();
+  const raised = trs.filter(tr => !tr.classList.contains('gone') && tr._cells.level() === 'auto' &&
+                                  (tr.dataset.new || agentOf(tr.dataset.id).level !== 'auto'));
+  if (!confirmAuto(raised.map(rowName))) return;
+  const out = trs.filter(tr => tr.classList.contains('gone')).map(rowName);
+  if (out.length && !confirm(`Remove ${out.join(', ')} from this chat? Their messages stay in the chat, ` +
+                             'but they won\'t answer any more.')) return;
   const cid = current, gen = teamGen;  // (the user may cancel or switch chats while we ask)
   if (!await confirmOverlaps(teamSpecs()) || cid !== current || gen !== teamGen || !$('team').open) return;
   const r = await api(`/api/chats/${cid}/agents`, {agents});
   if (r.error) { $('teamErr').textContent = r.error; return; }
   $('team').close(); lastSig = ''; refresh();
 };
-$('teamSaveAs').onclick = () => saveTeam($('teamName').value, teamRowsNow().map(x => {
-  const a = agentOf(x.id);
-  return {adapter: a.adapter, name: a.name, model: a.model || '', roles: x.roles, level: x.level,
-          focus: x.focus};
-}), {lock: !!chat.lock, fix_rounds: chat.fix_rounds ?? 1, rounds: chat.rounds}, $('teamMsg'));
+$('teamSaveAs').onclick = () => saveTeam($('teamName').value, teamSpecs(),
+  {lock: !!chat.lock, fix_rounds: chat.fix_rounds ?? 1, rounds: chat.rounds}, $('teamMsg'));
 
 // ---- saved teams (config.json "teams")
 async function getConfig() { return api('/api/config'); }
@@ -1610,21 +1733,25 @@ function agentRow(spec = {}) {
   const cells = rolePermCells(choicesFor(ad), spec.roles, spec.level, '', spec.focus);
   const md = document.createElement('input'); md.maxLength = 80; md.value = spec.model || '';
   md.placeholder = info.needs_model ? 'required' : "the CLI's default";
+  modelInput(md, ad);
   const det = document.createElement('details');
   const sum = document.createElement('summary'), sumText = document.createElement('span'), more = document.createElement('b');
   more.textContent = 'More ▾'; sum.append(sumText, more);
   const lab = t => { const l = document.createElement('label'); l.textContent = t; return l; };
   const focus = cells.rc.querySelector('input.focus');
-  det.append(sum, lab('Model'), md, lab('Permission'), ...cells.pc.childNodes, lab('Focus (when several agents share a role)'), focus);
+  const ef = effortSelect(ad, spec.effort);
+  det.append(sum, lab('Model'), md, ...(ef ? [lab('Effort'), ef] : []), lab('Permission'), ...cells.pc.childNodes,
+             lab('Focus (when several agents share a role)'), focus);
   if (spec.model || spec.level || spec.focus || info.needs_model) det.open = !!(info.needs_model && !spec.model);
   card.append(n, cells.rc, det);
   const sel = det.querySelector('select');
   card._summary = () => {  // "Read · default model" under the roles
     const lv = sel.value ? levelNames[sel.value] : (sel.options[0] || {}).textContent.replace('Default: ', '');
-    sumText.textContent = `${lv} · ${md.value.trim() || 'default model'}${cells.focus() ? ' · focus: ' + cells.focus() : ''}`;
+    sumText.textContent = `${lv} · ${md.value.trim() || 'default model'}${ef && ef.value ? ', ' + ef.value + ' effort' : ''}` +
+      `${cells.focus() ? ' · focus: ' + cells.focus() : ''}`;
   };
   card._name = nm; card._av = av;
-  card._get = () => ({adapter: ad, name: nm.value.trim(), model: md.value.trim(),
+  card._get = () => ({adapter: ad, name: nm.value.trim(), model: md.value.trim(), effort: ef ? ef.value : '',
                       roles: cells.roles(), level: cells.level(), focus: cells.focus()});
   card.addEventListener('input', e => { if (e.target !== nm) activePreset = null; refreshNew(); });
   card.addEventListener('change', () => { activePreset = null; refreshNew(); });

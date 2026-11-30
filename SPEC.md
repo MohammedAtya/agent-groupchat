@@ -85,6 +85,28 @@ Claude and Codex become the first two adapters and must behave **exactly as they
 - Add as many copies of any AI as you like. Each copy is a **separate session** with its own memory of the chat.
 - Auto-named "Claude 1", "Claude 2"…, and renamable ("Claude Tester"). `@claude2` / `@claude-tester` addresses one copy.
 - Each copy can use **its own model** (e.g. Opus as Lead, a cheaper model as Tester). Default: the CLI's own default.
+- And its own **reasoning effort**, where the CLI has one (Claude `--effort`, Codex `-c model_reasoning_effort=`,
+  Antigravity `--effort`: low, medium, high, xhigh, max). Default: the CLI's own default. Model and effort can be
+  changed in an open chat (**👥 Edit team**); the agent's next reply uses them, and it's told with a `[System]:` line.
+- **Adding and removing agents in an open chat** (👥 Edit team, one Save with the other changes): a row with an
+  `adapter` and no `id` is a new agent; `{"id", "remove": true}` takes one out. Not while agents work, a Debate runs,
+  or (for removing) a Race/Split it's in isn't finished; at least 1 and at most MAX_AGENTS agents stay. A new agent
+  gets the next free name (Codex 2, or Claude 3 after Claude 1 and 2) and an id no agent of the chat ever had;
+  `joined` records the message index it joined at: it owes no reply to earlier messages, and earlier messages that
+  addressed it don't hand off to it. It reads the chat from the start (or from the last Compact summary) on its first
+  turn, in a fresh session. A removed agent goes to `chat.former` (id, name, AI) so its messages keep their name and
+  color; what it still owed becomes *skipped*, and its failed replies can't be retried. Each change posts a system
+  note ("➕ Codex 2 joined the chat as Reviewer", "➖ Codex left the chat") that the agents read as context; system
+  notes never count as one agent addressing another.
+- Every agent's intro says what it runs on (or "your CLI's default model") and that only the user changes it, in
+  **👥 Edit team**: not `/model` or the CLI's config, which don't apply to a CLI the group chat starts. The roster
+  of the other agents names their model and effort when set.
+- **Model names:** each adapter lists the models its CLI takes (Claude: its aliases and full names; Codex: the
+  models in its own `models_cache.json` that it shows; Antigravity: `agy models`, fetched in the background and kept
+  an hour). The page suggests them in the Model box. What the user types is matched to one: the exact id or display
+  name, else every word in it plus the same numbers in order (`sol 6.2` → `gpt-6.2-sol`, `sol 6` → `gpt-6-sol`).
+  Several matches: an error lists them. None: a name that looks like one passes as typed (a model newer than the
+  list); otherwise an error names some of the listed models.
 
 ### 3.4 Where agents are configured
 - `~/.agent-groupchat/config.json`, **plus** a settings page that edits that same file.
@@ -220,6 +242,21 @@ For each user message in a chat with roles:
 **Planner + Critic → ⏸ wait for your OK on the plan → Lead → Tester → Reviewer → back to you**
 
 - Roles nobody holds are skipped. Without a Planner, it starts at the Lead.
+- The plan stage takes turns in **team order** (Planners and Critics alike: a Critic placed first goes first). The user
+  sets the order when creating the chat and changes it any time with **↑ ↓** in **👥 Edit team** (saving every row
+  reorders `chat.agents`; a partial update keeps the order). The first agent with nothing above it is told so. Each one reads the plan so far
+  (a later Planner builds on the first one's plan instead of writing its own) and is asked to answer what the
+  ones before it asked it. Team members outside the plan that a plan reply asks a question (a line that names
+  them and has a `?`; just naming them doesn't count) then answer once, read-only and told not to start the work;
+  they keep their place in the workflow (your message still shows them waiting for their own step). With more than
+  one turn, the first Planner then writes **one final plan**: what they
+  agreed on, the steps and who does what, any disagreement left, and the questions only the user can answer.
+  No final plan when nobody else answered, or when Retry re-asks one reply. Stop, or a new message, ends the turns.
+- **A question, not a task:** on a new message (not your reply on a waiting plan), the first Planner is told it may
+  answer a plain question or small talk and end with the line `NO PLAN`. Then the line is taken off (`meta.no_plan`),
+  the flow ends there (no Critic, no final plan, no ⏸ wait), and every other agent in the flow answers your message
+  for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
+  takes the first turn, Planner or Critic.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.
@@ -280,7 +317,7 @@ One dialog with three numbered sections and **Create chat** always visible with 
    Settings): a tap adds that AI, another tap adds a copy (×2), **−** removes one. Presets: Just chat, Build +
    review, Full team, Debate club, and every saved team. A line shows the resulting flow ("Claude 1 plans → ⏸ your
    OK → Claude 2 works → Codex reviews"). One card per agent: name (optional; the placeholder is the name it will
-   get), role pills, and **More ▾** with model, permission (default follows the roles) and focus. Overlapping
+   get), role pills, and **More ▾** with model, effort, permission (default follows the roles) and focus. Overlapping
    roles are warned about under the cards (§4.4).
 3. **Options**: chat name, discussion rounds, fix rounds, Talk-only lock, and **Save as team** (stores this setup,
    e.g. "Claude builds, Codex reviews", so it's a preset next time).

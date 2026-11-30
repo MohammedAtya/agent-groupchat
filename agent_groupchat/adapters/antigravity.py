@@ -30,6 +30,9 @@ import os
 import platform
 import re
 import shutil
+import subprocess
+import threading
+import time
 import uuid
 
 from . import base
@@ -160,6 +163,7 @@ class AntigravityAdapter(Adapter):
     name = "Antigravity"
     kind = "Google's Gemini, through the Antigravity CLI"
     color = "#4285f4"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     skill_syntax = "none"
     command = ["agy"]
     levels = ("talk", "read", "edit", "work")
@@ -197,6 +201,8 @@ class AntigravityAdapter(Adapter):
             cmd += ["--conversation", sid]
         if ctx.model:
             cmd += ["--model", ctx.model]
+        if ctx.effort:
+            cmd += ["--effort", ctx.effort]
         stdin = None
         if len(text) > base.ARGV_LIMIT:  # too long for the command line: one NDJSON message
             stdin = json.dumps({"event": "user", "message": {"role": "user", "content": text}}) + "\n"
@@ -250,6 +256,32 @@ class AntigravityAdapter(Adapter):
             msg = ("Antigravity tried something that needs your approval, which a group-chat turn "
                    "can't ask for, so Antigravity stopped the turn. " + msg)
         return f"(error) {msg[-800:]}", meta
+
+    _models = {"at": 0.0, "list": [], "busy": False}  # `agy models` takes ~2 s: asked in the
+    MODELS_TTL = 3600                                  # background, remembered for an hour
+
+    def models(self):
+        cache = self._models
+        if not cache["busy"] and time.time() - cache["at"] > self.MODELS_TTL and self.installed():
+            cache["busy"] = True
+            threading.Thread(target=self._fetch_models, daemon=True).start()
+        return cache["list"]
+
+    def _fetch_models(self):
+        """`agy models` prints one "id<TAB>name" line per model."""
+        out = []
+        try:
+            res = subprocess.run([*self.command, "models"], capture_output=True, text=True,
+                                 timeout=30, stdin=subprocess.DEVNULL)
+            for line in res.stdout.splitlines():
+                mid, _, name = line.partition("\t")
+                if name and re.fullmatch(r"[\w.:/@-]{1,80}", mid.strip()):
+                    out.append({"id": mid.strip(), "name": name.strip()})
+        except (OSError, subprocess.SubprocessError):
+            pass
+        cache = self._models
+        cache["list"] = out or cache["list"]
+        cache["at"], cache["busy"] = time.time(), False
 
     def resume_hint(self, session):
         return f"agy --conversation {session}"

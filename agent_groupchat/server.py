@@ -114,6 +114,7 @@ def migrate(c):
         a.setdefault("roles", [])
         a.setdefault("level", None)
         a.setdefault("focus", None)
+        a.setdefault("effort", None)
     mode = c.pop("mode", None)  # before roles: one mode for the whole chat
     if mode in ("talk", "auto"):
         for a in c["agents"]:
@@ -238,20 +239,66 @@ def parse_agents(specs):
         name = str(sp.get("name") or "").strip()
         if name and not (NAME_RE.match(name) and re.search(r"[^\W_]", name)):
             raise ValueError(f"Agent name {name!r}: up to 40 letters, digits, spaces, . ' - _")
-        model = str(sp.get("model") or "").strip()
-        if model and not MODEL_RE.match(model):
-            raise ValueError(f"Model name {model!r} looks wrong (letters, digits, . : / @ - _ only).")
-        if not model and getattr(ADAPTERS[sp["adapter"]], "needs_model", False):
-            raise ValueError(f"{ADAPTERS[sp['adapter']].name} needs a model name, e.g. sonnet, "
-                             "gpt-4.1 or ollama_chat/llama3.1.")
+        model, effort = clean_model(sp["adapter"], sp.get("model"), sp.get("effort"))
         roles = [r for r in (sp.get("roles") or []) if r != DEFAULT_ROLE] \
             if isinstance(sp.get("roles") or [], list) else sp.get("roles")
         level = sp.get("level") or None
         check_roles_and_level(sp["adapter"], roles, level, name or ADAPTERS[sp["adapter"]].name)
         focus = clean_focus(sp.get("focus"), name or ADAPTERS[sp["adapter"]].name)
-        out.append({"adapter": sp["adapter"], "name": name, "model": model or None,
-                    "roles": roles, "level": level, **({"focus": focus} if focus else {})})
+        out.append({"adapter": sp["adapter"], "name": name, "model": model,
+                    "roles": roles, "level": level, **({"focus": focus} if focus else {}),
+                    **({"effort": effort} if effort else {})})
     return out
+
+
+def model_words(text):
+    """'GPT-6.2 Sol' -> ({'gpt', 'sol'}, [6, 2]): its words, and its numbers in order."""
+    low = str(text).lower()
+    return set(re.findall(r"[a-z]+", low)), [int(n) for n in re.findall(r"\d+", low)]
+
+
+def match_model(ad, typed):
+    """What the user typed -> the model id its CLI takes, from the models the CLI lists:
+    'gpt-6.2-sol' as is, 'GPT-6.2-Sol' or 'sol 6.2' -> 'gpt-6.2-sol'. A name the list doesn't
+    know (a newer model) passes as typed, if it looks like a name. Raises ValueError."""
+    known = ad.models()
+    exact = next((m["id"] for m in known if typed.lower() in (m["id"].lower(), m["name"].lower())), None)
+    if exact:
+        return exact
+    words, nums = model_words(typed)
+    found = []
+    for m in known:  # every word in it, and the same numbers (so 'sol 6' isn't gpt-6.2-sol)
+        w, n = model_words(m["id"])
+        w2, _ = model_words(m["name"])
+        if words and words <= (w | w2) and (not nums or nums == n) and m["id"] not in found:
+            found.append(m["id"])
+    if len(found) == 1:
+        return found[0]
+    if len(found) > 1:
+        raise ValueError(f"{typed!r} could be {', '.join(found[:8])}. Pick one.")
+    if MODEL_RE.match(typed):
+        return typed
+    if known:
+        raise ValueError(f"{ad.name} has no model {typed!r}. Pick one from the list, e.g. "
+                         f"{', '.join(m['id'] for m in known[:4])}.")
+    raise ValueError(f"Model name {typed!r} looks wrong (letters, digits, . : / @ - _ only).")
+
+
+def clean_model(adapter, model, effort):
+    """An agent's model and reasoning effort from the page -> (model or None, effort or None).
+    Raises ValueError."""
+    ad = ADAPTERS[adapter]
+    model = str(model or "").strip()
+    if model:
+        model = match_model(ad, model)
+    if not model and getattr(ad, "needs_model", False):
+        raise ValueError(f"{ad.name} needs a model name, e.g. sonnet, gpt-4.1 or ollama_chat/llama3.1.")
+    effort = str(effort or "").strip().lower() or None
+    if effort and effort not in ad.efforts:
+        raise ValueError(f"{ad.name} has no effort {effort!r}"
+                         + (f" (it takes {', '.join(ad.efforts)})." if ad.efforts
+                            else ": it has no effort setting."))
+    return model or None, effort
 
 
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
@@ -281,6 +328,7 @@ def make_agents(specs):
             aid, k = f"{first_id}-{k}", k + 1
         ids.add(aid)
         agents.append({"id": aid, "adapter": ad.id, "name": name, "model": sp.get("model"),
+                       "effort": sp.get("effort") or None,
                        "roles": list(sp.get("roles") or []), "level": sp.get("level"),
                        "focus": sp.get("focus") or None})
     return agents
@@ -299,8 +347,8 @@ def adapter_of(chat, aid):
 
 
 def display(chat, who):
-    """Agent id -> its name ('Claude 2'); 'user' -> 'User'."""
-    a = agent(chat, who)
+    """Agent id -> its name ('Claude 2'), also of one removed since; 'user' -> 'User'."""
+    a = agent(chat, who) or next((x for x in chat.get("former") or [] if x["id"] == who), None)
     return a["name"] if a else who.capitalize()
 
 
@@ -630,6 +678,26 @@ def diff_path(cid, idx):
 
 
 # ---------------------------------------------------------------- prompts
+def model_name(a):
+    """'gpt-6.2-astra, high effort', or '' for the CLI's default model and effort."""
+    return ", ".join(x for x in (a.get("model"), a.get("effort") and f"{a['effort']} effort") if x)
+
+
+def model_text(chat, bot):
+    """Told to the agent: what it runs on, and that only the user changes it (in the Team panel).
+    Without this, agents guessed their model and told the user to type /model, which does
+    nothing here: the group chat starts the CLI itself."""
+    a, ad = agent(chat, bot), adapter_of(chat, bot)
+    what = (f"the model {a['model']}" if a.get("model") else
+            "your CLI's default model (from your own CLI settings; the group chat doesn't pick one)")
+    eff = (f" with {a['effort']} reasoning effort" if a.get("effort") else
+           " at your CLI's default reasoning effort" if ad.efforts else "")
+    knob = "model and reasoning effort" if ad.efforts else "model"
+    return (f"You run on {what}{eff}. Only the user can change your {knob}: in this group chat's "
+            "👥 Edit team panel. You can't switch it from the chat, and CLI commands like /model "
+            "or editing your CLI's config don't apply here; if asked, point the user to that panel.")
+
+
 def intro(bot, chat, folder=None):
     me, ad = agent(chat, bot), adapter_of(chat, bot)
     others = [a for a in chat["agents"] if a["id"] != bot]
@@ -638,6 +706,8 @@ def intro(bot, chat, folder=None):
         bits = [get_adapter(a["adapter"]).kind]
         if a["adapter"] == me["adapter"]:
             bits.append("a separate session of the same AI as you")
+        if model_name(a):
+            bits.append("model: " + model_name(a))
         if a.get("roles"):
             bits.append("role: " + ", ".join(role_names(chat, a["id"])))
         if a.get("focus"):
@@ -655,7 +725,7 @@ def intro(bot, chat, folder=None):
            "work only in your copy. It's a git worktree that shares the user's stash and branches: "
            "don't use git stash, and don't create, switch, delete or reset branches). "
            if folder else f"Project folder: {chat['folder']}. ")
-        + f"{permission_text(chat, bot, copy=bool(folder))}\n"
+        + f"{permission_text(chat, bot, copy=bool(folder))} {model_text(chat, bot)}\n"
         "Messages arrive labeled [User]"
         + (f" or with the sender's name ({labels}). Every AI gets each user message at the same "
            "time and answers independently; afterwards you may see the others' answers. "
@@ -928,7 +998,7 @@ def run_agent(chat, bot, prompt, level, folder=None, fresh=False):
 
     ctx = RunContext(
         folder=folder or chat["folder"], session=None if fresh else chat["sessions"].get(bot),
-        model=agent(chat, bot)["model"],
+        model=agent(chat, bot)["model"], effort=agent(chat, bot).get("effort"),
         sandbox=sandbox_ok(), state_dir=os.path.join(DATA_DIR, "sessions"),
         system_prompt=intro(bot, chat, folder), save_session=save_session,
         step=lambda text: step(chat, bot, text),
@@ -1024,6 +1094,9 @@ def note_changes(chat, bot):
     team = focus_text(chat, bot)
     if team:  # (only then: chats saved before focuses keep their old signature)
         sig.append(team)
+    runs_on = model_name(agent(chat, bot))
+    if runs_on:  # (likewise: chats on the default model keep their old signature)
+        sig.append("model: " + runs_on)
     with lock:
         told = chat.setdefault("told", {})
         before = told.get(bot)
@@ -1031,14 +1104,25 @@ def note_changes(chat, bot):
         told[bot] = sig
     if not changed:
         return ""
-    had = len(before) > 3 and "Your focus:" in before[3]
-    lifted = ("" if agent(chat, bot).get("focus") else
-              " You no longer have a focus or share your role: the whole task is yours again."
-              if not team and len(before) > 3 else
-              " You no longer have a focus of your own." if team and had else "")
-    return (f"[System]: Your role, focus or permissions changed. "
-            f"Role: {', '.join(role_names(chat, bot))}. "
-            f"{permission_text(chat, bot)}{lifted}\n\n")
+
+    def split(sg):  # -> (role/permission/focus part, "model: …" or "")
+        m = [x for x in sg if isinstance(x, str) and x.startswith("model: ")]
+        return [x for x in sg if x not in m], (m[0] if m else "")
+    (rest_before, model_before), (rest_now, model_now) = split(before), split(sig)
+    note = ""
+    if rest_before != rest_now:
+        had_team = len(rest_before) > 3
+        had = had_team and "Your focus:" in rest_before[3]
+        lifted = ("" if agent(chat, bot).get("focus") else
+                  " You no longer have a focus or share your role: the whole task is yours again."
+                  if not team and had_team else
+                  " You no longer have a focus of your own." if team and had else "")
+        note = (f"[System]: Your role, focus or permissions changed. "
+                f"Role: {', '.join(role_names(chat, bot))}. "
+                f"{permission_text(chat, bot)}{lifted}\n\n")
+    if model_before != model_now:
+        note += f"[System]: The user changed your model settings. {model_text(chat, bot)}\n\n"
+    return note
 
 
 def warning(chat, bot, level, files):
@@ -1314,7 +1398,8 @@ def pending(chat):
             want, _ = route(chat, m)
             stopped = {b for b, st in (m.get("status") or {}).items() if st == "stopped"}
             targets += [b for b in want if chat["seen"].get(b, 0) <= i and b not in targets
-                        and b not in stopped]  # (you stopped that reply: not asked again)
+                        and b not in stopped  # (you stopped that reply: not asked again)
+                        and i >= (agent(chat, b) or {}).get("joined", 0)]  # (added later)
         return [b for b in agent_ids(chat) if b in targets], sk
 
 
@@ -1336,20 +1421,79 @@ def names_of(chat, ids):
     return ", ".join(n[:-1]) + " and " + n[-1] if len(n) > 1 else (n[0] if n else "")
 
 
+def plan_order(chat):
+    """The plan stage's turns: Planners and Critics in team order, which the user sets (↑ ↓ in
+    👥 Edit team): a Critic put first goes first."""
+    return stage_agents(chat, "plan")
+
+
+def plan_wrapper(chat, who):
+    """Who writes the final plan after the others' turns: the first Planner, when there's more
+    than one turn. None otherwise."""
+    lead = next((b for b in who if has_role(chat, b, "planner")), None)
+    return lead if lead and len(who) > 1 else None
+
+
+NO_PLAN = "NO PLAN"
+NO_PLAN_OFFER = (" But if the user's latest message is only a question or small talk that needs no "
+                 "work (e.g. \"which model are you on?\"), don't make a plan: just answer it and "
+                 f"end your reply with the line {NO_PLAN}. Then everyone answers it for themselves.")
+NO_PLAN_NOTE = ("\n\n(Workflow: {planner} found nothing to plan: the user's message above is a "
+                "question, not a task. Just answer it for yourself, briefly. No plan, no work, no "
+                "tests and no VERDICT line.)")
+
+
+def fresh_flow(chat, f):
+    """Is the flow's own message the latest from the user (not your reply on a waiting plan)?"""
+    with lock:
+        return not any(m["who"] == "user" for m in chat["messages"][f["msg"] + 1:])
+
+
+def plan_note(chat, bot, f, who, wrap=None, final=False, offer=False):
+    """The plan stage takes turns (SPEC §6.1): each one reads the plan so far.
+    who: this round's turns, in order. wrap: who writes the final plan at the end (or None).
+    final: this is that last turn. offer: it may answer a plain question with NO PLAN instead."""
+    leads = stage_agents(chat, "work")
+    start = "start" if len(leads) > 1 else "starts"
+    after = (f"the user reads the plan and says go (or replies) before {names_of(chat, leads)} "
+             f"{start} the work." if "await" in f["stages"] and leads else
+             f"{names_of(chat, leads)} {start} the work right after you." if leads else
+             "the user decides what happens next.")
+    if final:
+        others = names_of(chat, [b for b in who if b != bot])
+        return ("\n\n(Workflow · Planner, final plan: " + others + " added to the plan above. "
+                "Merge it all into ONE final plan for the user: what you agreed on, the numbered "
+                "steps and who does what. Say plainly where you still disagree, and end with the "
+                f"questions only the user can answer. Don't do the work: {after})")
+    rest = who[who.index(bot) + 1:] if bot in who else []
+    then = (("you write" if wrap == bot else f"{display(chat, wrap)} writes") + " the final plan"
+            if wrap else "")
+    adds = "add" if len(rest) > 1 else "adds"
+    nxt = (f" After you, {names_of(chat, rest)} {adds} to it" + (f", then {then}." if wrap else ".")
+           if rest else f" Then {then}." if wrap else "")
+    nxt += " After that, " if nxt else " Then "
+    reply = " If an agent above asked you something, answer it." if who and bot != who[0] else ""
+    lead = next((b for b in who if has_role(chat, b, "planner")), None)
+    if has_role(chat, bot, "planner"):
+        if bot == lead or not lead:
+            return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
+                    "request and list any questions that must be answered first."
+                    + (" Take what the agents above said into account." if reply else "")
+                    + f"{reply} Don't do the work.{nxt}{after}" + (NO_PLAN_OFFER if offer else "") + ")")
+        return (f"\n\n(Workflow · Planner: {display(chat, lead)} proposed a plan above. Build on it "
+                "instead of writing a new one: add what's missing and fix what's wrong, in a few "
+                f"points.{reply} Don't do the work.{nxt}{after})")
+    what = "the user's latest request" + (" and the plan above" if reply else "")
+    return (f"\n\n(Workflow · Critic: challenge {what}: risks, wrong assumptions, what's missing. "
+            "Be brief and specific." + reply + f" Don't do the work.{nxt}{after}"
+            + (NO_PLAN_OFFER if offer else "") + ")")
+
+
 def stage_note(chat, bot, stage, f):
     leads = stage_agents(chat, "work")
     if stage == "plan":
-        after = (f"the user reads the plan and says go (or replies) before {names_of(chat, leads)} "
-                 "start the work." if "await" in f["stages"] and leads else
-                 f"{names_of(chat, leads)} start the work right after you." if leads else
-                 "the user decides what happens next.")
-        if has_role(chat, bot, "planner"):
-            return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
-                    "request and list any questions that must be answered first. Don't do the "
-                    f"work: {after})")
-        return ("\n\n(Workflow · Critic: challenge the user's latest request and any plan above: "
-                "risks, wrong assumptions, what's missing. Be brief and specific. Don't do the "
-                f"work: {after})")
+        who = plan_order(chat)
+        return plan_note(chat, bot, f, who, plan_wrapper(chat, who))
     checkers = stage_agents(chat, "test") + stage_agents(chat, "review")
     focus = agent(chat, bot).get("focus")
     if stage == "work":
@@ -1470,10 +1614,122 @@ def go_ahead(chat):
         return True
 
 
+PLAN_ASKED_NOTE = ("\n\n(Workflow · planning: {who} asked you something above while making the "
+                   "plan. Answer only what you were asked, briefly, so the plan can use it. Don't "
+                   "start the work and don't change any files: the user hasn't approved the plan "
+                   f"yet. If nothing above is a question for you, reply exactly {PASS}.)")
+
+
+def asked_in_plan(chat, since, turns):
+    """Agents outside the plan stage that a plan reply from message `since` on asked a question
+    (a line that names them and has a '?') -> {agent: [who asked]}, in chat order."""
+    with lock:
+        msgs = [m for m in chat["messages"][since:] if m["who"] in turns]
+        out = {}
+        for b in agent_ids(chat):
+            if b in turns:
+                continue
+            askers = [m["who"] for m in msgs if any(
+                "?" in line and addressed(chat, line, b) for line in m["text"].splitlines())]
+            if askers:
+                out[b] = list(dict.fromkeys(askers))
+        return out
+
+
+def answer_in_plan(chat, f, bot, askers):
+    """One read-only answer from a team member the planners asked. It keeps its place in the
+    workflow: your message still shows it as queued for its own step (e.g. the Lead's work)."""
+    with lock:
+        keep = {i: m["status"][bot] for i, m in enumerate(chat["messages"])
+                if i >= f["msg"] and m["who"] == "user" and bot in (m.get("status") or {})}
+    role = next((r.name for r in role_list(chat, bot)), None)
+    reply = ask(chat, bot, PLAN_ASKED_NOTE.format(who=names_of(chat, askers)), cap="read",
+                role=role, stage="plan", force=True)
+    with lock:
+        for i, st in keep.items():
+            chat["messages"][i]["status"][bot] = st
+        save(chat)
+    return reply
+
+
+def took_no_plan(chat, bot, since):
+    """Did `bot`'s reply (from message `since` on) end with NO PLAN? Then the line is taken off
+    and the reply is marked (meta.no_plan)."""
+    with lock:
+        m = next((m for m in reversed(chat["messages"][since:]) if m["who"] == bot), None)
+        if not m:
+            return False
+        lines = m["text"].rstrip().splitlines()
+        if not lines or lines[-1].strip(" *_`.").upper() != NO_PLAN:
+            return False
+        m["text"] = "\n".join(lines[:-1]).rstrip() or "Nothing to plan here."
+        m.setdefault("meta", {})["no_plan"] = True
+        save(chat)
+        return True
+
+
+def answer_directly(chat, f, planner):
+    """NO PLAN: the flow ends here, and the others in it answer your message for themselves
+    (read-only, no verdicts), like a question to everyone: one at a time in team order, so
+    the answers come in the order the user set."""
+    with lock:
+        user = chat["messages"][f["msg"]]
+        others = [b for b in flow_agents(chat) if b != planner
+                  and (user.get("status") or {}).get(b) in ("queued", "waiting")]
+        f["i"] = len(f["stages"]) - 1  # (step_flow moves past the last stage: the flow ends)
+    note = NO_PLAN_NOTE.format(planner=display(chat, planner))
+    for b in others:
+        with lock:
+            if chat["id"] in halted or chat.get("flow") is not f:
+                return  # stopped, or a new message came
+        ask(chat, b, note, cap="read", force=True)
+
+
+def run_plan(chat, f, only=None):
+    """The plan stage: Planners and Critics in team order, one at a time, so each reads the plan
+    so far and can answer what the ones before it asked. Team members outside the plan that they
+    asked a question answer it next (read-only). With more than one turn, the first Planner then
+    merges it all into one final plan. only (a Retry of one reply): just that agent, no final plan."""
+    order = plan_order(chat)
+    who = [b for b in order if not only or b in only]
+    wrap = plan_wrapper(chat, who) if not only else None
+    since = len(chat["messages"])
+    res = {}
+    # the first Planner may find a plain question in a new message: then nobody plans
+    offer = not only and bool(who) and fresh_flow(chat, f)
+
+    def going_on():
+        with lock:
+            return chat.get("flow") is f and chat["id"] not in halted
+    for b in who:
+        if not going_on():
+            return True  # stopped, or a new message replaced this flow (step_flow sees it)
+        role = next((r.name for r in role_list(chat, b) if r.stage == "plan"), "")
+        res[b] = ask(chat, b, plan_note(chat, b, f, who, wrap, offer=offer and b == who[0]),
+                     role=role, stage="plan")
+        if offer and b == who[0] and took_no_plan(chat, b, since):
+            answer_directly(chat, f, b)
+            return True
+    asked = ({b: order for b in only if b not in order} if only else
+             asked_in_plan(chat, since, who))
+    for b, askers in asked.items():
+        if not going_on():
+            return True
+        res[b] = answer_in_plan(chat, f, b, askers)
+    spoke = [b for b in who if res.get(b) not in (None, PASS) and outcome(res[b]) == "done"]
+    if wrap and going_on() and any(b != wrap for b in spoke):
+        role = next((r.name for r in role_list(chat, wrap) if r.stage == "plan"), "")
+        res["final"] = ask(chat, wrap, plan_note(chat, wrap, f, spoke, final=True), role=role,
+                           stage="plan", force=True)
+    return any(r not in (None, PASS) and outcome(r) == "done" for r in res.values())
+
+
 def run_stage(chat, f, stage):
     """Ask the agents of one stage. -> False if the flow can't go on (e.g. every Lead failed)."""
     who = stage_agents(chat, stage)
     only = f.pop("only", None)
+    if stage == "plan":  # (a Retry there may be a team member's answer to the planners)
+        return run_plan(chat, f, only)
     if only:  # Retry: just the agent whose reply failed
         who = [b for b in who if b in only]
     if not who:
@@ -1481,7 +1737,7 @@ def run_stage(chat, f, stage):
 
     def role_name(b):
         return next((r.name for r in role_list(chat, b) if r.stage == stage), "")
-    opts = {b: {"role": role_name(b), "stage": stage, "force": stage != "plan"} for b in who}
+    opts = {b: {"role": role_name(b), "stage": stage, "force": True} for b in who}
     # each note is written when that agent's turn starts (a Lead's lists the earlier Leads' files)
     notes = {b: (lambda b=b: stage_note(chat, b, stage, f)) for b in who}
     res = parallel(chat, who, extras=notes, opts=opts)
@@ -2494,26 +2750,142 @@ def step_split(chat, r):
 
 
 def set_agents(chat, specs):
-    """Change roles, permission overrides and focuses:
-    [{"id", "roles": [...], "level": None|level, "focus": None|text}]."""
-    if not isinstance(specs, list):
+    """👥 Edit team: change roles, permission overrides, focuses, models and efforts; add and
+    remove agents; set the turn order.
+    [{"id", "roles": [...], "level": None|level, "focus": None|text, "model"?, "effort"?}]
+    (model/effort left out: unchanged). No "id" but an "adapter" (and maybe a "name"): a new
+    agent. {"id", "remove": true}: take it out (its messages stay). When every agent is in the
+    list, the list's order is the turn order. Raises ValueError."""
+    if not isinstance(specs, list) or not all(isinstance(sp, dict) for sp in specs):
         raise ValueError("agents must be a list")
-    changes = {}
+    changes, adds, removes, order = {}, [], [], []
     for sp in specs:
-        a = agent(chat, sp.get("id")) if isinstance(sp, dict) else None
+        if sp.get("id") is None and sp.get("adapter"):  # a new agent
+            adds.append(sp)
+            order.append(len(adds) - 1)  # (its place in the list, filled in with its id below)
+            continue
+        a = agent(chat, sp.get("id"))
         if not a:
-            raise ValueError(f"Unknown agent: {sp}")
+            raise ValueError(f"Unknown agent: {sp.get('id')}")
+        if sp.get("remove"):
+            removes.append(a["id"])
+            continue
+        order.append(a["id"])
         roles = sp.get("roles") or []
         roles = [r for r in roles if r != DEFAULT_ROLE] if isinstance(roles, list) else roles
         level = sp.get("level") or None
         check_roles_and_level(a["adapter"], roles, level, a["name"])
         focus = clean_focus(sp.get("focus", a.get("focus")), a["name"])
-        changes[a["id"]] = (roles, level, focus)
+        try:
+            model, effort = clean_model(a["adapter"], sp.get("model", a.get("model")),
+                                        sp.get("effort", a.get("effort")))
+        except ValueError as e:
+            raise ValueError(f"{a['name']}: {e}")
+        changes[a["id"]] = (roles, level, focus, model, effort)
+    if adds or removes:
+        why = team_change_block(chat, removes)
+        if why:
+            raise ValueError(why)
+    if len(chat["agents"]) - len(removes) + len(adds) < 1:
+        raise ValueError("A chat needs at least one agent.")
+    if len(chat["agents"]) - len(removes) + len(adds) > MAX_AGENTS:
+        raise ValueError(f"A chat can have up to {MAX_AGENTS} agents.")
+    new = new_agents(chat, adds, removes)  # (checks them; raises ValueError)
     with lock:
-        for aid, (roles, level, focus) in changes.items():
+        for aid, (roles, level, focus, model, effort) in changes.items():
             a = agent(chat, aid)
             a["roles"], a["level"], a["focus"] = roles, level, focus
+            a["model"], a["effort"] = model, effort
+        for aid in removes:
+            remove_agent(chat, aid)
+        for a in new:
+            add_agent(chat, a)
+        order = [new[x]["id"] if isinstance(x, int) else x for x in order]
+        if sorted(order) == sorted(agent_ids(chat)):  # every agent sent: their order is the
+            chat["agents"].sort(key=lambda a: order.index(a["id"]))  # turn order (↑ ↓)
         save(chat)
+
+
+def team_change_block(chat, removes):
+    """'' if agents can be added or removed now, else why not."""
+    if chat["id"] in workers:
+        return "Wait until the agents have finished (or press ■ Stop), then add or remove agents."
+    if chat.get("debate"):
+        return "Wait until the ⚖ Debate has finished, then add or remove agents."
+    r = chat.get("race")
+    if r and r.get("stage") not in ("done", "stopped") and set(removes) & set(r.get("racers") or []):
+        return ("This Race/Split isn't finished: use or discard it before removing "
+                + names_of(chat, [b for b in removes if b in r["racers"]]) + ".")
+    return ""
+
+
+def new_agents(chat, adds, removes=()):
+    """Specs of agents to add -> agents with names and ids that no agent of this chat, now or
+    earlier, has (old messages keep pointing at the agent that wrote them). Raises ValueError."""
+    if not adds:
+        return []
+    specs = parse_agents(adds)  # (checks AI, name, model, effort, roles, permission, focus)
+    gone = chat.get("former") or []
+    names = {a["name"].lower() for a in chat["agents"] + gone}
+    ids = {a["id"] for a in chat["agents"] + gone}
+    out = []
+    for sp in specs:
+        ad = ADAPTERS[sp["adapter"]]
+        name = sp["name"]
+        if name and name.lower() in names:
+            had = next(a["name"] for a in chat["agents"] + gone if a["name"].lower() == name.lower())
+            raise ValueError(f"There's already an agent named {had} in this chat"
+                             + (" (it was removed, but its messages keep the name)."
+                                if not any(a["name"] == had for a in chat["agents"]) else "."))
+        if not name:  # Claude, Claude 2… or the next number after the copies there are
+            same = [a for a in chat["agents"] + gone if a["adapter"] == ad.id]
+            k = len(same) + 1
+            name = ad.name if not same else f"{ad.name} {k}"
+            while name.lower() in names:
+                k += 1
+                name = f"{ad.name} {k}"
+        names.add(name.lower())
+        aid, k = slug(name), 2
+        if aid.upper() in WINDOWS_RESERVED:
+            aid = f"{aid}-agent"
+        first = aid
+        while aid in ids or aid in ("user", "system"):
+            aid, k = f"{first}-{k}", k + 1
+        ids.add(aid)
+        out.append({"id": aid, "adapter": ad.id, "name": name, "model": sp.get("model"),
+                    "effort": sp.get("effort"), "roles": list(sp.get("roles") or []),
+                    "level": sp.get("level"), "focus": sp.get("focus") or None})
+    return out
+
+
+def add_agent(chat, a):
+    """A new agent joins (lock held): it reads the chat so far on its first turn (from the last
+    🗜 Compact summary, if there is one) but owes no reply to what was said before it joined."""
+    msgs = chat["messages"]
+    summary = next((i for i in range(len(msgs) - 1, -1, -1)
+                    if (msgs[i].get("meta") or {}).get("role") == "summary"), 0)
+    a["joined"] = len(msgs)
+    chat["agents"].append(a)
+    chat["seen"][a["id"]] = summary
+    chat["sessions"][a["id"]] = None
+    role = ", ".join(role_names(chat, a["id"]))
+    add_msg(chat, "system", f"➕ {a['name']} joined the chat"
+            + (f" as {role}" if a.get("roles") else "") + f" (@{a['id']} reaches it only).")
+
+
+def remove_agent(chat, aid):
+    """An agent leaves (lock held): its messages stay, under its name (chat.former); what it
+    still owed is marked skipped."""
+    a = agent(chat, aid)
+    chat["agents"].remove(a)
+    chat.setdefault("former", []).append({"id": a["id"], "name": a["name"], "adapter": a["adapter"]})
+    for m in chat["messages"]:
+        st = m.get("status") or {}
+        if st.get(aid) in ("queued", "waiting", "running"):
+            st[aid] = "skipped"
+    chat["sessions"].pop(aid, None)
+    chat.get("told", {}).pop(aid, None)
+    add_msg(chat, "system", f"➖ {a['name']} left the chat. Its messages stay above.")
 
 
 def discuss(chat, bots):
@@ -2536,8 +2908,9 @@ def handoffs(chat, skip):
     def addressed_now():
         with lock:
             return [b for b in agent_ids(chat) if b not in skip
-                    and any(m["who"] not in ("user", b) and addressed(chat, m["text"], b)
-                            for m in chat["messages"][chat["seen"].get(b, 0):])]
+                    and any(m["who"] not in ("user", "system", b) and addressed(chat, m["text"], b)
+                            for m in chat["messages"][max(chat["seen"].get(b, 0),
+                                                          agent(chat, b).get("joined", 0)):])]
     budget = MAX_HANDOFFS
     while budget:
         if user_waiting(chat):
@@ -2646,6 +3019,8 @@ def kick(chat, first=None):
 def retry_block(chat, idx):
     """'' if the failed reply `idx` can be retried, else why not."""
     meta = chat["messages"][idx].get("meta") or {}
+    if not agent(chat, chat["messages"][idx]["who"]):
+        return "this agent was removed from the chat"
     if meta.get("stage") == "debate":
         return "start a new ⚖ Debate for this (a retry would answer outside the debate)"
     if meta.get("race"):
@@ -2800,6 +3175,8 @@ class Handler(BaseHTTPRequestHandler):
                                                  "needs_model": getattr(a, "needs_model", False),
                                                  "api": not a.command,
                                                  "levels": list(a.levels),
+                                                 "efforts": list(a.efforts),
+                                                 "models": a.models(),
                                                  "notes": {lv: a.why_not(lv, True) for lv in LEVELS
                                                            if lv not in a.levels}}
                                                 for a in ADAPTERS.values()],
@@ -2876,7 +3253,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "debate_block": debate_check(c),
                                        "split_planner": not split_check(c, by_planner=True),
                                        "colors": {a["id"]: get_adapter(a["adapter"]).color
-                                                  for a in c["agents"]},
+                                                  for a in c["agents"] + c.get("former", [])},
                                        "resume": {b: adapter_of(c, b).resume_hint(sid)
                                                   for b, sid in c["sessions"].items()
                                                   if sid and agent(c, b)},

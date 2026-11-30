@@ -88,9 +88,18 @@ has ready-made team setups, everyday tips and fixes for common problems.
 4. **+ New**, tap the AI, and give it roles on its card. Tap the same AI twice for two
    independent copies (*Claude 1*, *Claude 2*), each with its own model if you like.
 
-A chat's agents are fixed when it's created: to change *who* is in it, start a new chat (save
-the old setup with **💾 Save as team** first). Roles, focus and permissions can be changed any
-time in the panel: **👥 Edit roles & permissions**.
+Everything about the team can be changed any time in the panel, under **👥 Edit team**: roles,
+focus, permissions, **model**, **effort**, the **turn order** (↑ ↓), and who is in the chat:
+**+ Add agent** brings in another one (it reads the chat so far on its first turn, or from the
+last 🗜 Compact summary), and **✕** takes one out (its messages stay). Adding and removing wait
+until no agent is working.
+
+**Model and effort.** Each agent's card (**More ▾**) and **👥 Edit team** have a *Model* box (e.g.
+`gpt-6.2-astra`, `opus`; empty: what that AI's own settings say). It suggests the models that AI
+lists while you type, and understands part of a name: `sol 6.2` is saved as `gpt-6.2-sol` and, for Claude, Codex and
+Antigravity, an *Effort* menu (low … max: how hard it thinks; higher is slower and costs more).
+A change applies from the agent's next reply, and the agent is told. Asking an agent in the chat
+to switch its model doesn't work: only these settings do, and the agents know to say so.
 
 ### Add an AI with an API key
 
@@ -164,6 +173,15 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 
 - A plain message runs the roles in order: **Planner + Critic → ⏸️ your OK → Lead → Tester →
   Reviewer**. Roles nobody holds are skipped; agents without a role answer directly.
+- Planners and Critics take turns **in the team's order**, so each one reads the plan so far and
+  can answer what the others asked. Change the order any time with **↑ ↓** in **👥 Edit team**
+  (e.g. Codex first, then Claude 2, then Antigravity). If they ask a question of someone else on the team (e.g. "@claude-1 Python or
+  Go?"), that agent answers it right away, read-only, without starting the work. With more than
+  one of them, the first Planner ends with **one final plan**: what they agreed on, where they
+  still disagree, and the questions for you.
+- A plain question isn't planned: if your new message needs no work ("which model are you
+  on?"), the first Planner just answers it, and everyone else answers it too, read-only, with
+  no plan, tests or verdicts. They answer one at a time, in the team's order.
 - After the plan, the chat waits: press **▶ Go ahead**, or reply to change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
   automatically (0–3 rounds, default 1), then it comes back to you.
@@ -222,7 +240,7 @@ until you press **Use this one**.
 | Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
 | Auto | auto mode: a classifier blocks risky actions | "approve for me": an automatic reviewer | – | – | – | – |
 
-- Under **👥 Edit roles & permissions** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
+- Under **👥 Edit team** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
   asks you to confirm.
 - **🔒 Talk-only lock** (in the panel) drops every agent to *Talk only* at once, and unlocking restores them.
 - Agents that can edit take turns (one at a time); read-only agents work in parallel.

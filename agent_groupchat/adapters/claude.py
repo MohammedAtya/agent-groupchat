@@ -69,6 +69,7 @@ class ClaudeAdapter(Adapter):
     name = "Claude"
     kind = "Anthropic's Claude Code"
     color = "#c96442"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     skill_syntax = "slash"
     command = ["claude"]
     levels = ("talk", "read", "edit", "work", "auto")
@@ -96,6 +97,8 @@ class ClaudeAdapter(Adapter):
         cmd += permissions(level, ctx.sandbox)
         if ctx.model:
             cmd += ["--model", ctx.model]
+        if ctx.effort:
+            cmd += ["--effort", ctx.effort]
         stdin = None
         if len(prompt) > base.ARGV_LIMIT:  # too long for the command line: `claude -p` reads stdin
             stdin = prompt
@@ -143,6 +146,15 @@ class ClaudeAdapter(Adapter):
         if res and not res.get("is_error") and text:
             return text, meta
         return error_text(text, err, code), meta
+
+    def models(self):
+        # `claude --model` takes an alias for the latest of a family, or a full name
+        return [{"id": "fable", "name": "Fable (latest)"}, {"id": "opus", "name": "Opus (latest)"},
+                {"id": "sonnet", "name": "Sonnet (latest)"}, {"id": "haiku", "name": "Haiku (latest)"},
+                {"id": "claude-fable-5-2", "name": "Fable 5.2"},
+                {"id": "claude-opus-5-5", "name": "Opus 5.5"},
+                {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5"},
+                {"id": "claude-haiku-5-5", "name": "Haiku 5.5"}]
 
     def resume_hint(self, session):
         return f"claude -r {session}"
