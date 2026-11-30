@@ -82,6 +82,12 @@
   #team .roles label { display:inline-flex; gap:3px; align-items:center; margin:0 8px 2px 0; color:var(--text);
                        font-size:12px; }
   #team .roles input { width:auto; margin:0; }
+  #team .mv { display:flex; gap:3px; margin-bottom:3px; }
+  #team .mv button { padding:0 7px; font-size:12px; line-height:18px; cursor:pointer; color:var(--text);
+                     background:var(--panel); border:1px solid var(--border); border-radius:5px; }
+  #team .mv button:hover:not(:disabled) { background:var(--hover); }
+  #team .mv button:disabled { opacity:.3; cursor:default; }
+  #team .no { opacity:.6; }
   #team td input.model, #team td select.effort { display:block; width:100%; margin-top:5px; padding:3px 6px; font-size:12px; }
   #team select { width:100%; padding:4px 6px; }
   #team .note { font-size:11px; color:var(--muted); margin-top:3px; }
@@ -612,7 +618,8 @@
     <h2>Team: roles, permissions and models</h2>
     <table><tbody id="teamRows"></tbody></table>
     <div class="overlaps" id="teamOverlap"></div>
-    <div class="hint">An agent can hold several roles; it gets the highest default permission of them.
+    <div class="hint"><b>↑ ↓</b> set the order they take turns in (planning, and answering a question one by one); Save to use it.
+      An agent can hold several roles; it gets the highest default permission of them.
       Agents that share a role should each get a different focus (e.g. backend / frontend).
       Greyed-out permissions can't be enforced for that AI. ⚠ = raised above its role's default.</div>
     <div class="inline"><input id="teamName" placeholder="Save this setup as a team, e.g. Claude builds, Codex reviews" maxlength="40">
@@ -1527,7 +1534,20 @@ function openTeam() {
   for (const a of agentList) {
     const p = perm[a.id] || {}, tr = document.createElement('tr'); tr.dataset.id = a.id;
     const n = document.createElement('td'); n.style.width = '22%';
-    const b = document.createElement('b'); b.style.color = colorOf(a.id); b.textContent = a.name; n.append(b);
+    const b = document.createElement('b'); b.style.color = colorOf(a.id); b.textContent = a.name;
+    const mv = document.createElement('span'); mv.className = 'mv';  // ↑ ↓: the order they take turns in
+    for (const [t, up] of [['↑', true], ['↓', false]]) {
+      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = t;
+      btn.title = up ? 'Move up: takes its turn earlier' : 'Move down: takes its turn later';
+      btn.onclick = () => {
+        const other = up ? tr.previousElementSibling : tr.nextElementSibling;
+        if (other) rows.insertBefore(tr, up ? other : other.nextElementSibling);
+        renumber();
+      };
+      mv.append(btn);
+    }
+    const no = document.createElement('span'); no.className = 'no';
+    n.append(mv, no, b);
     const info = adapters.find(x => x.id === a.adapter) || {};
     const md = document.createElement('input'); md.className = 'model'; md.maxLength = 80; md.value = a.model || '';
     md.placeholder = info.needs_model ? 'model (required)' : 'model: default';
@@ -1538,8 +1558,17 @@ function openTeam() {
     const cells = rolePermCells(p.choices || choicesFor(a.adapter), a.roles, a.level, p.limited, a.focus);
     tr._cells = cells; tr.append(n, cells.rc, cells.pc); rows.append(tr);
   }
+  renumber();
   watchOverlaps(rows, $('teamOverlap'), teamSpecs);
   $('team').showModal();
+}
+function renumber() {  // "1." "2." … before the names: the turn order; the ends can't move further
+  const trs = [...$('teamRows').children];
+  trs.forEach((tr, i) => {
+    tr.querySelector('.no').textContent = `${i + 1}. `;
+    const [up, down] = tr.querySelectorAll('.mv button');
+    up.disabled = i === 0; down.disabled = i === trs.length - 1;
+  });
 }
 const teamSpecs = () => teamRowsNow().map(x =>
   ({adapter: agentOf(x.id).adapter, name: agentOf(x.id).name, roles: x.roles, focus: x.focus}));

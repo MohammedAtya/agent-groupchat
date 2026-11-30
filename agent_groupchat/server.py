@@ -1388,10 +1388,9 @@ def names_of(chat, ids):
 
 
 def plan_order(chat):
-    """The plan stage's turns: Planners first, then Critics (each in chat order)."""
-    who = stage_agents(chat, "plan")
-    return ([b for b in who if has_role(chat, b, "planner")]
-            + [b for b in who if not has_role(chat, b, "planner")])
+    """The plan stage's turns: Planners and Critics in team order, which the user sets (↑ ↓ in
+    👥 Edit team): a Critic put first goes first."""
+    return stage_agents(chat, "plan")
 
 
 def plan_wrapper(chat, who):
@@ -1444,14 +1443,16 @@ def plan_note(chat, bot, f, who, wrap=None, final=False, offer=False):
     if has_role(chat, bot, "planner"):
         if bot == lead or not lead:
             return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
-                    "request and list any questions that must be answered first. Don't do the "
-                    f"work.{nxt}{after}" + (NO_PLAN_OFFER if offer else "") + ")")
+                    "request and list any questions that must be answered first."
+                    + (" Take what the agents above said into account." if reply else "")
+                    + f"{reply} Don't do the work.{nxt}{after}" + (NO_PLAN_OFFER if offer else "") + ")")
         return (f"\n\n(Workflow · Planner: {display(chat, lead)} proposed a plan above. Build on it "
                 "instead of writing a new one: add what's missing and fix what's wrong, in a few "
                 f"points.{reply} Don't do the work.{nxt}{after})")
-    return ("\n\n(Workflow · Critic: challenge the user's latest request and the plan above: "
-            "risks, wrong assumptions, what's missing. Be brief and specific." + reply
-            + f" Don't do the work.{nxt}{after})")
+    what = "the user's latest request" + (" and the plan above" if reply else "")
+    return (f"\n\n(Workflow · Critic: challenge {what}: risks, wrong assumptions, what's missing. "
+            "Be brief and specific." + reply + f" Don't do the work.{nxt}{after}"
+            + (NO_PLAN_OFFER if offer else "") + ")")
 
 
 def stage_note(chat, bot, stage, f):
@@ -1635,28 +1636,33 @@ def took_no_plan(chat, bot, since):
 
 def answer_directly(chat, f, planner):
     """NO PLAN: the flow ends here, and the others in it answer your message for themselves
-    (read-only, no verdicts), like a question to everyone."""
+    (read-only, no verdicts), like a question to everyone: one at a time in team order, so
+    the answers come in the order the user set."""
     with lock:
         user = chat["messages"][f["msg"]]
         others = [b for b in flow_agents(chat) if b != planner
                   and (user.get("status") or {}).get(b) in ("queued", "waiting")]
         f["i"] = len(f["stages"]) - 1  # (step_flow moves past the last stage: the flow ends)
     note = NO_PLAN_NOTE.format(planner=display(chat, planner))
-    parallel(chat, others, extra=note, opts={b: {"cap": "read", "force": True} for b in others})
+    for b in others:
+        with lock:
+            if chat["id"] in halted or chat.get("flow") is not f:
+                return  # stopped, or a new message came
+        ask(chat, b, note, cap="read", force=True)
 
 
 def run_plan(chat, f, only=None):
-    """The plan stage: Planners, then Critics, one at a time, so each reads the plan so far and
-    can answer what the ones before it asked. Team members outside the plan that they asked a
-    question answer it next (read-only). With more than one turn, the first Planner then merges
-    it all into one final plan. only (a Retry of one reply): just that agent, no final plan."""
+    """The plan stage: Planners and Critics in team order, one at a time, so each reads the plan
+    so far and can answer what the ones before it asked. Team members outside the plan that they
+    asked a question answer it next (read-only). With more than one turn, the first Planner then
+    merges it all into one final plan. only (a Retry of one reply): just that agent, no final plan."""
     order = plan_order(chat)
     who = [b for b in order if not only or b in only]
     wrap = plan_wrapper(chat, who) if not only else None
     since = len(chat["messages"])
     res = {}
     # the first Planner may find a plain question in a new message: then nobody plans
-    offer = (not only and bool(who) and has_role(chat, who[0], "planner") and fresh_flow(chat, f))
+    offer = not only and bool(who) and fresh_flow(chat, f)
 
     def going_on():
         with lock:
@@ -2736,6 +2742,9 @@ def set_agents(chat, specs):
             a = agent(chat, aid)
             a["roles"], a["level"], a["focus"] = roles, level, focus
             a["model"], a["effort"] = model, effort
+        if sorted(changes) == sorted(agent_ids(chat)):  # every agent sent: their order is the
+            order = list(changes)                       # turn order (↑ ↓ in 👥 Edit team)
+            chat["agents"].sort(key=lambda a: order.index(a["id"]))
         save(chat)
 
 

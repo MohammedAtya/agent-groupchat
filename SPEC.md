@@ -226,7 +226,9 @@ For each user message in a chat with roles:
 **Planner + Critic → ⏸ wait for your OK on the plan → Lead → Tester → Reviewer → back to you**
 
 - Roles nobody holds are skipped. Without a Planner, it starts at the Lead.
-- The plan stage takes turns: Planners first, then Critics, each in team order. Each one reads the plan so far
+- The plan stage takes turns in **team order** (Planners and Critics alike: a Critic placed first goes first). The user
+  sets the order when creating the chat and changes it any time with **↑ ↓** in **👥 Edit team** (saving every row
+  reorders `chat.agents`; a partial update keeps the order). The first agent with nothing above it is told so. Each one reads the plan so far
   (a later Planner builds on the first one's plan instead of writing its own) and is asked to answer what the
   ones before it asked it. Team members outside the plan that a plan reply asks a question (a line that names
   them and has a `?`; just naming them doesn't count) then answer once, read-only and told not to start the work;
@@ -237,7 +239,8 @@ For each user message in a chat with roles:
 - **A question, not a task:** on a new message (not your reply on a waiting plan), the first Planner is told it may
   answer a plain question or small talk and end with the line `NO PLAN`. Then the line is taken off (`meta.no_plan`),
   the flow ends there (no Critic, no final plan, no ⏸ wait), and every other agent in the flow answers your message
-  for itself: read-only, with no stage, so no `VERDICT` line.
+  for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
+  takes the first turn, Planner or Critic.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.

@@ -191,23 +191,54 @@ class PlanPause(ChatTest):
                    {"if": "(Workflow · Critic", "reply": "CRITIC: too big"},
                    {"if": "Build on it", "reply": "SECOND: add tests"},
                    {"if": "(Workflow · Planner: propose", "reply": "FIRST: 1. build"})
-        # in the team the Critic comes first: it still speaks after the Planners
-        c = self.chat(agents=[a("claude", "critic"), a("claude", "planner"), a("codex", "planner"),
+        c = self.chat(agents=[a("claude", "planner"), a("codex", "planner"), a("claude", "critic"),
                               a("claude", "lead")])
         self.send(c, "build it")
         self.assertEqual([m["who"] for m in self.replies(c)],
-                         ["claude-2", "codex", "claude-1", "claude-2"])
+                         ["claude-1", "codex", "claude-2", "claude-1"])
         self.assertEqual(self.replies(c)[-1]["text"], "FINAL: one plan")
         prompts = [r["argv"][-1] for r in self.calls()]
         self.assertIn("then you write the final plan", prompts[0])
         self.assertIn("FIRST: 1. build", prompts[1])  # the second Planner read the first plan
-        self.assertIn("Claude 2 proposed a plan above", prompts[1])
+        self.assertIn("Claude 1 proposed a plan above", prompts[1])
         self.assertIn("SECOND: add tests", prompts[2])  # the Critic read both
         self.assertIn("If an agent above asked you something, answer it", prompts[2])
-        self.assertIn("Codex and Claude 1 added to the plan above", prompts[3])
+        self.assertIn("Codex and Claude 2 added to the plan above", prompts[3])
         self.assertIn("CRITIC: too big", prompts[3])
         self.assertTrue(c["flow"]["waiting"])
         self.assertEqual(c["messages"][0]["status"]["claude-3"], "waiting")  # the Lead waits
+
+    def test_the_team_order_is_the_turn_order(self):
+        self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL"},
+                   {"if": "(Workflow · Critic", "reply": "CRITIC"},
+                   {"if": "(Workflow · Planner", "reply": "PLAN"})
+        # the Critic put first goes first; the first Planner still writes the final plan
+        c = self.chat(agents=[a("codex", "critic"), a("claude", "planner"), a("claude", "planner"),
+                              a("claude", "lead")])
+        self.send(c, "build it")
+        self.assertEqual([m["who"] for m in self.replies(c)],
+                         ["codex", "claude-1", "claude-2", "claude-1"])
+        prompts = [r["argv"][-1] for r in self.calls()]
+        self.assertIn("challenge the user's latest request: risks", prompts[0])  # nothing above
+        self.assertIn("propose a short, numbered plan", prompts[1])
+        self.assertIn("CRITIC", prompts[1])  # the first Planner read the Critic
+        self.assertIn("Take what the agents above said into account", prompts[1])
+
+    def test_reordering_in_an_open_chat_changes_the_turns(self):
+        self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL"})
+        c = self.chat(agents=[a("claude", "planner"), a("antigravity", "planner"),
+                              a("codex", "critic"), a("claude", "lead")])
+        srv.set_agents(c, [{"id": b, "roles": srv.agent(c, b)["roles"]}
+                           for b in ["codex", "claude-1", "antigravity", "claude-2"]])
+        self.assertEqual(srv.agent_ids(c), ["codex", "claude-1", "antigravity", "claude-2"])
+        self.send(c, "build it")
+        self.assertEqual([m["who"] for m in self.replies(c)],
+                         ["codex", "claude-1", "antigravity", "claude-1"])
+
+    def test_a_partial_update_keeps_the_order(self):
+        c = self.make()
+        srv.set_agents(c, [{"id": "codex", "roles": ["reviewer"]}])
+        self.assertEqual(srv.agent_ids(c), ["claude-1", "claude-2", "codex"])
 
     def test_one_planner_alone_writes_no_second_plan(self):
         c = self.make()
@@ -291,8 +322,8 @@ class PlanPause(ChatTest):
         first = self.replies(c)[0]
         self.assertEqual((first["who"], first["text"]), ("claude-1", "I'm on Opus."))
         self.assertTrue(first["meta"]["no_plan"])
-        self.assertEqual(sorted(m["who"] for m in self.replies(c)[1:]),
-                         ["claude-2", "claude-3", "codex-1", "codex-2"])
+        self.assertEqual([m["who"] for m in self.replies(c)[1:]],  # in team order
+                         ["claude-2", "codex-1", "claude-3", "codex-2"])
         for m in self.replies(c)[1:]:
             self.assertEqual(m["text"], "I run on the default model.")
             self.assertNotIn("verdict", m.get("meta") or {})

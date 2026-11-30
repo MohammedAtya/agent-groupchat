@@ -170,14 +170,15 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 
 - A plain message runs the roles in order: **Planner + Critic → ⏸️ your OK → Lead → Tester →
   Reviewer**. Roles nobody holds are skipped; agents without a role answer directly.
-- Planners, then Critics, take turns, so each one reads the plan so far and can answer what the
-  others asked. If they ask a question of someone else on the team (e.g. "@claude-1 Python or
+- Planners and Critics take turns **in the team's order**, so each one reads the plan so far and
+  can answer what the others asked. Change the order any time with **↑ ↓** in **👥 Edit team**
+  (e.g. Codex first, then Claude 2, then Antigravity). If they ask a question of someone else on the team (e.g. "@claude-1 Python or
   Go?"), that agent answers it right away, read-only, without starting the work. With more than
   one of them, the first Planner ends with **one final plan**: what they agreed on, where they
   still disagree, and the questions for you.
 - A plain question isn't planned: if your new message needs no work ("which model are you
   on?"), the first Planner just answers it, and everyone else answers it too, read-only, with
-  no plan, tests or verdicts.
+  no plan, tests or verdicts. They answer one at a time, in the team's order.
 - After the plan, the chat waits: press **▶ Go ahead**, or reply to change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
   automatically (0–3 rounds, default 1), then it comes back to you.
