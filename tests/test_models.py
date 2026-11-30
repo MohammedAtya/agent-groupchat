@@ -94,6 +94,25 @@ class TypedModelNames(ChatTest):
             self.model("sol 6.2")
 
 
+class AntigravityModels(unittest.TestCase):
+    def test_reads_agy_models_output(self):
+        from unittest import mock
+        from agent_groupchat.adapters.antigravity import AntigravityAdapter
+        out = ("Fetching available models...\n"
+               "gemini-4-argon-high\tGemini 4 Argon (High)\n"
+               "not a model line\n"
+               "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n")
+        ad = AntigravityAdapter()
+        saved = dict(AntigravityAdapter._models)
+        self.addCleanup(AntigravityAdapter._models.update, saved)
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout=out)):
+            ad._fetch_models()
+        self.assertEqual(AntigravityAdapter._models["list"], [
+            {"id": "gemini-4-argon-high", "name": "Gemini 4 Argon (High)"},
+            {"id": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)"}])
+        self.assertFalse(AntigravityAdapter._models["busy"])
+
+
 class ToldToTheAgent(ChatTest):
     def test_intro_says_what_it_runs_on_and_where_to_change_it(self):
         c = self.chat(agents=[{"adapter": "codex", "model": "gpt-6.2-astra", "effort": "high"},
