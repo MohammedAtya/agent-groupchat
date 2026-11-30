@@ -88,9 +88,11 @@ has ready-made team setups, everyday tips and fixes for common problems.
 4. **+ New**, tap the AI, and give it roles on its card. Tap the same AI twice for two
    independent copies (*Claude 1*, *Claude 2*), each with its own model if you like.
 
-A chat's agents are fixed when it's created: to change *who* is in it, start a new chat (save
-the old setup with **💾 Save as team** first). Roles, focus, permissions, **model** and
-**effort** can be changed any time in the panel: **👥 Edit team**.
+Everything about the team can be changed any time in the panel, under **👥 Edit team**: roles,
+focus, permissions, **model**, **effort**, the **turn order** (↑ ↓), and who is in the chat:
+**+ Add agent** brings in another one (it reads the chat so far on its first turn, or from the
+last 🗜 Compact summary), and **✕** takes one out (its messages stay). Adding and removing wait
+until no agent is working.
 
 **Model and effort.** Each agent's card (**More ▾**) and **👥 Edit team** have a *Model* box (e.g.
 `gpt-6.2-astra`, `opus`; empty: what that AI's own settings say). It suggests the models that AI

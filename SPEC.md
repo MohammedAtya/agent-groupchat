@@ -88,6 +88,16 @@ Claude and Codex become the first two adapters and must behave **exactly as they
 - And its own **reasoning effort**, where the CLI has one (Claude `--effort`, Codex `-c model_reasoning_effort=`,
   Antigravity `--effort`: low, medium, high, xhigh, max). Default: the CLI's own default. Model and effort can be
   changed in an open chat (**👥 Edit team**); the agent's next reply uses them, and it's told with a `[System]:` line.
+- **Adding and removing agents in an open chat** (👥 Edit team, one Save with the other changes): a row with an
+  `adapter` and no `id` is a new agent; `{"id", "remove": true}` takes one out. Not while agents work, a Debate runs,
+  or (for removing) a Race/Split it's in isn't finished; at least 1 and at most MAX_AGENTS agents stay. A new agent
+  gets the next free name (Codex 2, or Claude 3 after Claude 1 and 2) and an id no agent of the chat ever had;
+  `joined` records the message index it joined at: it owes no reply to earlier messages, and earlier messages that
+  addressed it don't hand off to it. It reads the chat from the start (or from the last Compact summary) on its first
+  turn, in a fresh session. A removed agent goes to `chat.former` (id, name, AI) so its messages keep their name and
+  color; what it still owed becomes *skipped*, and its failed replies can't be retried. Each change posts a system
+  note ("➕ Codex 2 joined the chat as Reviewer", "➖ Codex left the chat") that the agents read as context; system
+  notes never count as one agent addressing another.
 - Every agent's intro says what it runs on (or "your CLI's default model") and that only the user changes it, in
   **👥 Edit team**: not `/model` or the CLI's config, which don't apply to a CLI the group chat starts. The roster
   of the other agents names their model and effort when set.

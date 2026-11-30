@@ -347,8 +347,8 @@ def adapter_of(chat, aid):
 
 
 def display(chat, who):
-    """Agent id -> its name ('Claude 2'); 'user' -> 'User'."""
-    a = agent(chat, who)
+    """Agent id -> its name ('Claude 2'), also of one removed since; 'user' -> 'User'."""
+    a = agent(chat, who) or next((x for x in chat.get("former") or [] if x["id"] == who), None)
     return a["name"] if a else who.capitalize()
 
 
@@ -1398,7 +1398,8 @@ def pending(chat):
             want, _ = route(chat, m)
             stopped = {b for b, st in (m.get("status") or {}).items() if st == "stopped"}
             targets += [b for b in want if chat["seen"].get(b, 0) <= i and b not in targets
-                        and b not in stopped]  # (you stopped that reply: not asked again)
+                        and b not in stopped  # (you stopped that reply: not asked again)
+                        and i >= (agent(chat, b) or {}).get("joined", 0)]  # (added later)
         return [b for b in agent_ids(chat) if b in targets], sk
 
 
@@ -2749,16 +2750,27 @@ def step_split(chat, r):
 
 
 def set_agents(chat, specs):
-    """Change roles, permission overrides, focuses, models and efforts:
+    """👥 Edit team: change roles, permission overrides, focuses, models and efforts; add and
+    remove agents; set the turn order.
     [{"id", "roles": [...], "level": None|level, "focus": None|text, "model"?, "effort"?}]
-    (model/effort left out: unchanged)."""
-    if not isinstance(specs, list):
+    (model/effort left out: unchanged). No "id" but an "adapter" (and maybe a "name"): a new
+    agent. {"id", "remove": true}: take it out (its messages stay). When every agent is in the
+    list, the list's order is the turn order. Raises ValueError."""
+    if not isinstance(specs, list) or not all(isinstance(sp, dict) for sp in specs):
         raise ValueError("agents must be a list")
-    changes = {}
+    changes, adds, removes, order = {}, [], [], []
     for sp in specs:
-        a = agent(chat, sp.get("id")) if isinstance(sp, dict) else None
+        if sp.get("id") is None and sp.get("adapter"):  # a new agent
+            adds.append(sp)
+            order.append(len(adds) - 1)  # (its place in the list, filled in with its id below)
+            continue
+        a = agent(chat, sp.get("id"))
         if not a:
-            raise ValueError(f"Unknown agent: {sp}")
+            raise ValueError(f"Unknown agent: {sp.get('id')}")
+        if sp.get("remove"):
+            removes.append(a["id"])
+            continue
+        order.append(a["id"])
         roles = sp.get("roles") or []
         roles = [r for r in roles if r != DEFAULT_ROLE] if isinstance(roles, list) else roles
         level = sp.get("level") or None
@@ -2770,15 +2782,110 @@ def set_agents(chat, specs):
         except ValueError as e:
             raise ValueError(f"{a['name']}: {e}")
         changes[a["id"]] = (roles, level, focus, model, effort)
+    if adds or removes:
+        why = team_change_block(chat, removes)
+        if why:
+            raise ValueError(why)
+    if len(chat["agents"]) - len(removes) + len(adds) < 1:
+        raise ValueError("A chat needs at least one agent.")
+    if len(chat["agents"]) - len(removes) + len(adds) > MAX_AGENTS:
+        raise ValueError(f"A chat can have up to {MAX_AGENTS} agents.")
+    new = new_agents(chat, adds, removes)  # (checks them; raises ValueError)
     with lock:
         for aid, (roles, level, focus, model, effort) in changes.items():
             a = agent(chat, aid)
             a["roles"], a["level"], a["focus"] = roles, level, focus
             a["model"], a["effort"] = model, effort
-        if sorted(changes) == sorted(agent_ids(chat)):  # every agent sent: their order is the
-            order = list(changes)                       # turn order (↑ ↓ in 👥 Edit team)
-            chat["agents"].sort(key=lambda a: order.index(a["id"]))
+        for aid in removes:
+            remove_agent(chat, aid)
+        for a in new:
+            add_agent(chat, a)
+        order = [new[x]["id"] if isinstance(x, int) else x for x in order]
+        if sorted(order) == sorted(agent_ids(chat)):  # every agent sent: their order is the
+            chat["agents"].sort(key=lambda a: order.index(a["id"]))  # turn order (↑ ↓)
         save(chat)
+
+
+def team_change_block(chat, removes):
+    """'' if agents can be added or removed now, else why not."""
+    if chat["id"] in workers:
+        return "Wait until the agents have finished (or press ■ Stop), then add or remove agents."
+    if chat.get("debate"):
+        return "Wait until the ⚖ Debate has finished, then add or remove agents."
+    r = chat.get("race")
+    if r and r.get("stage") not in ("done", "stopped") and set(removes) & set(r.get("racers") or []):
+        return ("This Race/Split isn't finished: use or discard it before removing "
+                + names_of(chat, [b for b in removes if b in r["racers"]]) + ".")
+    return ""
+
+
+def new_agents(chat, adds, removes=()):
+    """Specs of agents to add -> agents with names and ids that no agent of this chat, now or
+    earlier, has (old messages keep pointing at the agent that wrote them). Raises ValueError."""
+    if not adds:
+        return []
+    specs = parse_agents(adds)  # (checks AI, name, model, effort, roles, permission, focus)
+    gone = chat.get("former") or []
+    names = {a["name"].lower() for a in chat["agents"] + gone}
+    ids = {a["id"] for a in chat["agents"] + gone}
+    out = []
+    for sp in specs:
+        ad = ADAPTERS[sp["adapter"]]
+        name = sp["name"]
+        if name and name.lower() in names:
+            had = next(a["name"] for a in chat["agents"] + gone if a["name"].lower() == name.lower())
+            raise ValueError(f"There's already an agent named {had} in this chat"
+                             + (" (it was removed, but its messages keep the name)."
+                                if not any(a["name"] == had for a in chat["agents"]) else "."))
+        if not name:  # Claude, Claude 2… or the next number after the copies there are
+            same = [a for a in chat["agents"] + gone if a["adapter"] == ad.id]
+            k = len(same) + 1
+            name = ad.name if not same else f"{ad.name} {k}"
+            while name.lower() in names:
+                k += 1
+                name = f"{ad.name} {k}"
+        names.add(name.lower())
+        aid, k = slug(name), 2
+        if aid.upper() in WINDOWS_RESERVED:
+            aid = f"{aid}-agent"
+        first = aid
+        while aid in ids or aid in ("user", "system"):
+            aid, k = f"{first}-{k}", k + 1
+        ids.add(aid)
+        out.append({"id": aid, "adapter": ad.id, "name": name, "model": sp.get("model"),
+                    "effort": sp.get("effort"), "roles": list(sp.get("roles") or []),
+                    "level": sp.get("level"), "focus": sp.get("focus") or None})
+    return out
+
+
+def add_agent(chat, a):
+    """A new agent joins (lock held): it reads the chat so far on its first turn (from the last
+    🗜 Compact summary, if there is one) but owes no reply to what was said before it joined."""
+    msgs = chat["messages"]
+    summary = next((i for i in range(len(msgs) - 1, -1, -1)
+                    if (msgs[i].get("meta") or {}).get("role") == "summary"), 0)
+    a["joined"] = len(msgs)
+    chat["agents"].append(a)
+    chat["seen"][a["id"]] = summary
+    chat["sessions"][a["id"]] = None
+    role = ", ".join(role_names(chat, a["id"]))
+    add_msg(chat, "system", f"➕ {a['name']} joined the chat"
+            + (f" as {role}" if a.get("roles") else "") + f" (@{a['id']} reaches it only).")
+
+
+def remove_agent(chat, aid):
+    """An agent leaves (lock held): its messages stay, under its name (chat.former); what it
+    still owed is marked skipped."""
+    a = agent(chat, aid)
+    chat["agents"].remove(a)
+    chat.setdefault("former", []).append({"id": a["id"], "name": a["name"], "adapter": a["adapter"]})
+    for m in chat["messages"]:
+        st = m.get("status") or {}
+        if st.get(aid) in ("queued", "waiting", "running"):
+            st[aid] = "skipped"
+    chat["sessions"].pop(aid, None)
+    chat.get("told", {}).pop(aid, None)
+    add_msg(chat, "system", f"➖ {a['name']} left the chat. Its messages stay above.")
 
 
 def discuss(chat, bots):
@@ -2801,8 +2908,9 @@ def handoffs(chat, skip):
     def addressed_now():
         with lock:
             return [b for b in agent_ids(chat) if b not in skip
-                    and any(m["who"] not in ("user", b) and addressed(chat, m["text"], b)
-                            for m in chat["messages"][chat["seen"].get(b, 0):])]
+                    and any(m["who"] not in ("user", "system", b) and addressed(chat, m["text"], b)
+                            for m in chat["messages"][max(chat["seen"].get(b, 0),
+                                                          agent(chat, b).get("joined", 0)):])]
     budget = MAX_HANDOFFS
     while budget:
         if user_waiting(chat):
@@ -2911,6 +3019,8 @@ def kick(chat, first=None):
 def retry_block(chat, idx):
     """'' if the failed reply `idx` can be retried, else why not."""
     meta = chat["messages"][idx].get("meta") or {}
+    if not agent(chat, chat["messages"][idx]["who"]):
+        return "this agent was removed from the chat"
     if meta.get("stage") == "debate":
         return "start a new ⚖ Debate for this (a retry would answer outside the debate)"
     if meta.get("race"):
@@ -3143,7 +3253,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "debate_block": debate_check(c),
                                        "split_planner": not split_check(c, by_planner=True),
                                        "colors": {a["id"]: get_adapter(a["adapter"]).color
-                                                  for a in c["agents"]},
+                                                  for a in c["agents"] + c.get("former", [])},
                                        "resume": {b: adapter_of(c, b).resume_hint(sid)
                                                   for b, sid in c["sessions"].items()
                                                   if sid and agent(c, b)},
