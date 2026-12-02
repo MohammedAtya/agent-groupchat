@@ -189,9 +189,11 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 - A plain question isn't planned: if your new message needs no work ("which model are you
   on?"), the first Planner just answers it, and everyone else answers it too, read-only, with
   no plan, tests or verdicts. They answer one at a time, in the team's order.
-- After the plan, the chat waits: press **▶ Go ahead**, or reply to change the plan.
+- After the plan, the chat waits: press **▶ Go ahead** (or just type "go ahead"), or reply to
+  change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
-  automatically (0–3 rounds, default 1), then it comes back to you.
+  automatically (0–3 rounds, default 1), then it comes back to you. If they still say FIX after
+  the last round, a ⏹ note says who did and how to go on ("@claude fix what they found").
 - An agent can hold several roles (it gets the highest default); several agents can share a role.
   The same agent can't be Lead *and* Reviewer of its own work (two copies of one AI can).
 - **Several agents in one role? Give each a focus**, e.g. *Tester 1* "login", *Tester 2* "database",

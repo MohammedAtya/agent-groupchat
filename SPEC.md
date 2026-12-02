@@ -264,13 +264,18 @@ For each user message in a chat with roles:
   the flow ends there (no Critic, no final plan, no ⏸ wait), and every other agent in the flow answers your message
   for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
   takes the first turn, Planner or Critic.
-- The pause after the plan exists so a plan you don't like doesn't waste tokens on work.
+- The pause after the plan exists so a plan you don't like doesn't waste tokens on work. Typing the OK instead of
+  pressing **▶ Go ahead** works too: a reply (or a decision button) that is only an OK ("go ahead", "ok, start
+  building", "@claude-1 Go ahead with this plan", "lgtm") is saved with `mode: "go"`, asks nobody, and goes ahead.
+  Anything more ("go ahead but use sqlite") is feedback on the plan.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.
 
 ### 6.2 Automatic fixes
 If the Tester or Reviewer finds problems, the Lead automatically does **1** round of fixes, then it comes back to you.
-Per-chat setting: 0–3 rounds.
+Per-chat setting: 0–3 rounds. If a Tester or Reviewer still says `VERDICT: FIX` after the last round, a system note
+(⏹) names them and says how to go on (`@lead fix what they found`, or raise 🔁 Fix rounds), instead of stopping
+silently.
 
 ### 6.2b Loose ends
 Leads (also in fix rounds) and Race/Split agents are asked to end with a `LOOSE ENDS:` line and one `- item` per line

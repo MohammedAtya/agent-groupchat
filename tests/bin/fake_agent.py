@@ -9,7 +9,7 @@ adapter code parses it. Controlled by environment variables:
               one shared file can interleave on Windows)
   FAKE_TIMES  a folder: one JSON file per run with its start and end time (for overlap tests)
   FAKE_RULES  JSON list of {"style"?, "if"?, "reply"?, "write"?: {path: text}, "exit"?: code,
-              "sleep"?: seconds};
+              "sleep"?: seconds, "cost"?: claude's total_cost_usd (the session's so far)};
               the first rule whose style matches and whose "if" text is in its arguments
               (prompt or system prompt) wins.
 """
@@ -168,7 +168,7 @@ if style == "claude":
     content = [{"type": "tool_use", "name": "Write", "input": {"file_path": os.path.abspath(p)}}
                for p in writes] + [{"type": "text", "text": reply}]
     emit({"type": "assistant", "message": {"content": content}})
-    emit({"type": "result", "result": reply, "is_error": False, "total_cost_usd": 0.0123,
+    emit({"type": "result", "result": reply, "is_error": False, "total_cost_usd": rule.get("cost", 0.0123),
           "usage": {"input_tokens": 10, "cache_creation_input_tokens": 5,
                     "cache_read_input_tokens": 100, "output_tokens": 7}})
 else:  # codex

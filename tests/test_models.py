@@ -2,6 +2,8 @@
 and told to the agent, so it doesn't guess its model or send the user to /model."""
 import json
 import os
+import threading
+import time
 import unittest
 
 from tests.helpers import ChatTest, srv
@@ -111,6 +113,39 @@ class AntigravityModels(unittest.TestCase):
             {"id": "gemini-4-argon-high", "name": "Gemini 4 Argon (High)"},
             {"id": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)"}])
         self.assertFalse(AntigravityAdapter._models["busy"])
+
+
+class AntigravityChecksNames(ChatTest):
+    """`agy` refuses a model it doesn't list, so the team panel does too."""
+    LIST = [{"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+            {"id": "gemini-pro-orchestrator-argon", "name": "Orchestrator (Argon)"}]
+
+    def setUp(self):
+        super().setUp()
+        from agent_groupchat.adapters.antigravity import AntigravityAdapter
+        self.cache = AntigravityAdapter._models
+        saved = dict(self.cache)
+        self.addCleanup(self.cache.update, saved)
+        self.cache.update(at=float("inf"), list=self.LIST, busy=False)
+
+    def model(self, typed):
+        return srv.parse_agents([{"adapter": "antigravity", "model": typed}])[0]["model"]
+
+    def test_unlisted_name_is_refused_with_a_suggestion(self):
+        with self.assertRaisesRegex(ValueError, "Antigravity has no model 'gemini-4-argon-high'. "
+                                                "Did you mean gemini-4-neon-high"):
+            self.model("gemini-4-argon-high")
+        self.assertEqual(self.model("neon high"), "gemini-4-neon-high")
+
+    def test_a_check_waits_for_the_list_still_loading(self):
+        self.cache.update(at=0.0, list=[], busy=True)  # (fetching: the server just started)
+
+        def loaded():
+            time.sleep(0.2)
+            self.cache.update(at=float("inf"), list=self.LIST, busy=False)
+        threading.Thread(target=loaded).start()
+        with self.assertRaisesRegex(ValueError, "has no model 'gemini-4-argon-high'"):
+            self.model("gemini-4-argon-high")
 
 
 class ToldToTheAgent(ChatTest):

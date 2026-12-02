@@ -111,7 +111,7 @@ class CodexAdapter(Adapter):
             return f"({why})", meta
         return (text or error_text(None, err, code)), meta
 
-    def models(self):
+    def models(self, wait=False):
         """The models Codex itself lists (its own cache of them), e.g. gpt-6.2-sol."""
         home = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
         try:

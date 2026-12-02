@@ -131,6 +131,21 @@ class ClaudeCommand(ChatTest):
         self.assertEqual(r["meta"]["for"], [0])
         self.assertEqual(c["messages"][0]["status"], {"claude": "done"})
 
+    def test_cost_is_each_replys_own(self):
+        """Claude Code reports what its whole session cost so far: each reply shows its part."""
+        self.rules({"style": "claude", "cost": 0.05})
+        c = self.chat(agents=["claude"])
+        self.send(c, "one")
+        self.rules({"style": "claude", "cost": 0.08})
+        self.send(c, "two")
+        self.assertEqual([round(r["meta"]["cost"], 6) for r in self.replies(c)], [0.05, 0.03])
+        c["spent"] = {}  # a session from before costs were kept: its share is unknown
+        self.send(c, "three")
+        self.assertIsNone(self.replies(c)[-1]["meta"].get("cost"))  # (not shown)
+        c["sessions"]["claude"] = None  # a new session (🗜 Compact): its total is all its own
+        self.send(c, "four")
+        self.assertEqual(self.replies(c)[-1]["meta"]["cost"], 0.08)
+
     def test_failure_becomes_error_reply(self):
         self.rules({"style": "claude", "exit": 3})
         c = self.run_one("read")

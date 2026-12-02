@@ -261,7 +261,7 @@ def match_model(ad, typed):
     """What the user typed -> the model id its CLI takes, from the models the CLI lists:
     'gpt-6.2-sol' as is, 'GPT-6.2-Sol' or 'sol 6.2' -> 'gpt-6.2-sol'. A name the list doesn't
     know (a newer model) passes as typed, if it looks like a name. Raises ValueError."""
-    known = ad.models()
+    known = ad.models(wait=True)
     exact = next((m["id"] for m in known if typed.lower() in (m["id"].lower(), m["name"].lower())), None)
     if exact:
         return exact
@@ -276,11 +276,13 @@ def match_model(ad, typed):
         return found[0]
     if len(found) > 1:
         raise ValueError(f"{typed!r} could be {', '.join(found[:8])}. Pick one.")
-    if MODEL_RE.match(typed):
+    if MODEL_RE.match(typed) and not (known and ad.models_complete):
         return typed
     if known:
-        raise ValueError(f"{ad.name} has no model {typed!r}. Pick one from the list, e.g. "
-                         f"{', '.join(m['id'] for m in known[:4])}.")
+        close = difflib.get_close_matches(typed.lower(), [m["id"] for m in known], n=3, cutoff=0.6)
+        raise ValueError(f"{ad.name} has no model {typed!r}. "
+                         + (f"Did you mean {' or '.join(close)}?" if close else
+                            f"Pick one from the list, e.g. {', '.join(m['id'] for m in known[:4])}."))
     raise ValueError(f"Model name {typed!r} looks wrong (letters, digits, . : / @ - _ only).")
 
 
@@ -881,8 +883,8 @@ def has_flow(chat):
 def route(chat, m):
     """Who answers a user message directly: (agents, flow). flow=True means a plain message
     in a chat with roles: the participants answer it directly and the workflow does the rest."""
-    if m.get("mode") in ("race", "split", "split-feedback", "debate"):  # step_race / step_debate
-        return [], False
+    if m.get("mode") in ("race", "split", "split-feedback", "debate", "go"):  # step_race / step_debate
+        return [], False  # ("go": your OK on the plan, which go_ahead acted on)
     if m.get("mode") == "no-split":  # the Lead's flow, or just one agent
         return ([] if m.get("flow") else [m["only"]]), False
     if m.get("reply_to") in agent_ids(chat):  # a decision button: that agent only, whatever it says
@@ -1036,7 +1038,28 @@ def run_agent(chat, bot, prompt, level, folder=None, fresh=False):
         step=lambda text: step(chat, bot, text),
         preview=lambda text, append=False: set_text(chat, bot, text, append),
         stream=lambda cmd, on_event, stdin=None: stream(chat, bot, cmd, on_event, cwd=folder, stdin=stdin))
-    return adapter_of(chat, bot).run(ctx, prompt, level)
+    reply, meta = adapter_of(chat, bot).run(ctx, prompt, level)
+    if meta and "session_cost" in meta:
+        meta["cost"] = turn_cost(chat, bot, ctx.session, None if fresh else chat["sessions"].get(bot),
+                                 meta.pop("session_cost"))
+    return reply, meta
+
+
+def turn_cost(chat, bot, resumed, sid, total):
+    """This turn's cost, from a CLI that reports its session's running total (Claude Code).
+    resumed: the session this turn continued (None: a new one). sid: the session now."""
+    if not isinstance(total, (int, float)):
+        return None
+    with lock:
+        spent = chat.setdefault("spent", {})
+        last = spent.get(bot)
+        if sid:
+            spent[bot] = [sid, total]
+    if not resumed:
+        return total
+    if last and last[0] == resumed and total >= last[1]:
+        return total - last[1]
+    return None  # a session from before this was kept: its earlier turns are unknown
 
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache",
@@ -1453,6 +1476,17 @@ def names_of(chat, ids):
     return ", ".join(n[:-1]) + " and " + n[-1] if len(n) > 1 else (n[0] if n else "")
 
 
+def fixes_left_note(chat, f, fix):
+    """The workflow ends with VERDICT: FIX still open: say so, and how to go on."""
+    n, leads = chat.get("fix_rounds", 1), stage_agents(chat, "work")
+    rounds = "no automatic fix rounds" if not n else \
+        f"{f['fix']} automatic fix round{'s' if f['fix'] != 1 else ''}"
+    ask = f"@{leads[0]} fix what they found" if leads else "fix what they found"
+    return (f"⏹ The workflow stopped with problems still open: {names_of(chat, fix)} said "
+            f"VERDICT: FIX after {rounds} (🔁 Fix rounds in the side panel). To go on, send "
+            f"\"{ask}\", or raise 🔁 Fix rounds and ask again.")
+
+
 def plan_order(chat):
     """The plan stage's turns: Planners and Critics in team order, which the user sets (↑ ↓ in
     👥 Edit team): a Critic put first goes first."""
@@ -1583,17 +1617,36 @@ def flow_agents(chat):
     return [b for b in agent_ids(chat) if b in inflow]
 
 
+GO_AHEAD_RE = re.compile(
+    r"(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|good|nice|fine|sounds good|looks good|"
+    r"lgtm|approved?|agreed|thanks)[\s,.!]*)*"
+    r"(?:go ahead|go for it|go|proceed|start|start building|start the work|begin|build it|do it|"
+    r"let'?s go|let'?s do it|approved?|lgtm|looks good|sounds good|ship it)"
+    r"(?:\s+(?:with|on)\s+(?:this|the|that|your)\s+plan)?(?:[\s,]+please)?[\s.!]*", re.I)
+
+
+def approves(text):
+    """'Go ahead', 'ok go', '@antigravity Go ahead with this plan' (a decision button): the
+    user OKs the waiting plan, like ▶ Go ahead. Anything more is feedback on the plan."""
+    rest = re.sub(r"(?<![\w@])@[\w.-]+[,:]?", " ", text).strip()
+    return bool(GO_AHEAD_RE.fullmatch(rest))
+
+
 def post_user_message(chat, text, sk=None, reply_to=None):
     """Add a user message. A plain message in a chat with roles starts the workflow, or,
-    while the plan waits for your OK, goes back to the Planners as feedback.
-    reply_to: an agent id (a decision button): only that agent gets it."""
+    while the plan waits for your OK, goes back to the Planners as feedback ("go ahead" is
+    the OK itself). reply_to: an agent id (a decision button): only that agent gets it."""
     with lock:
         halted.discard(chat["id"])
         extra = {"skill": sk} if sk else {}
         if reply_to in agent_ids(chat):
             extra["reply_to"] = reply_to
-        want, flow = route(chat, {"text": text, **extra})
         f = chat.get("flow")
+        if f and f.get("waiting") and "plan" in f["stages"] and not sk and approves(text):
+            add_msg(chat, "user", text, to=[], status={}, mode="go")
+            go_ahead(chat)
+            return
+        want, flow = route(chat, {"text": text, **extra})
         if flow and f and f.get("waiting") and "plan" in f["stages"]:  # feedback on the plan
             extra_to = stage_agents(chat, "plan")
             to = [b for b in agent_ids(chat) if b in want or b in extra_to]
@@ -1811,9 +1864,12 @@ def step_flow(chat):
         checks_done = stage in ("test", "review") and \
             not any(s in ("test", "review") for s in f["stages"][f["i"]:])
         if checks_done and "work" in f["stages"]:
-            if "FIX" in f.get("verdicts", {}).values() and f["fix"] < chat.get("fix_rounds", 1):
+            fix = [b for b, v in f.get("verdicts", {}).items() if v == "FIX"]
+            if fix and f["fix"] < chat.get("fix_rounds", 1):
                 f["fix"] += 1
                 f["i"] = f["stages"].index("work")
+            elif fix:
+                add_msg(chat, "system", fixes_left_note(chat, f, fix))
             f["verdicts"] = {}
         save(chat)
     return True

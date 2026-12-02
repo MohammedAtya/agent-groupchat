@@ -115,9 +115,24 @@ class Flow(ChatTest):
         self.rules({"style": "codex", "reply": FIX})
         c = self.chat(agents=[a("claude", "lead"), a("codex", "reviewer")], fix_rounds=1)
         self.send(c, "build it")
-        self.assertEqual([m["who"] for m in self.replies(c)], ["claude", "codex", "claude", "codex"])
+        self.assertEqual([m["who"] for m in self.replies(c)],
+                         ["claude", "codex", "claude", "codex", "system"])
         self.assertIn("fix round 1 of 1", self.calls("claude")[1]["argv"][-1])
-        self.assertIsNone(c["flow"])  # still FIX after the last allowed round: back to the user
+        self.assertIsNone(c["flow"])  # still FIX after the last allowed round: back to the user,
+        note = self.replies(c)[-1]["text"]  # who says so, and how to go on
+        self.assertIn("⏹ The workflow stopped with problems still open: Codex said VERDICT: FIX "
+                      "after 1 automatic fix round", note)
+        self.assertIn('send "@claude fix what they found"', note)
+        srv.handoffs(c, [])
+        self.assertEqual(len(self.calls()), 4)  # (the note itself wakes nobody)
+
+    def test_no_note_when_it_ends_fixed(self):
+        self.rules({"style": "claude", "if": "fix round", "reply": "Fixed it."},
+                   {"style": "codex", "if": "Fixed it.", "reply": LGTM},
+                   {"style": "codex", "reply": FIX})
+        c = self.chat(agents=[a("claude", "lead"), a("codex", "reviewer")], fix_rounds=1)
+        self.send(c, "build it")
+        self.assertNotIn("system", [m["who"] for m in self.replies(c)])
 
     def test_no_fix_round_when_switched_off_or_lgtm(self):
         for fix_rounds, reply in ((0, FIX), (2, LGTM), (2, "No verdict line at all")):
@@ -360,6 +375,32 @@ class PlanPause(ChatTest):
         self.assertEqual([caller(r) for r in self.calls()], ["Claude 1", "Claude 1"])  # planner only
         self.assertTrue(c["flow"]["waiting"])
         self.assertEqual(c["messages"][2]["to"], ["claude-1"])
+
+    def test_go_ahead_typed_or_clicked_is_the_ok(self):
+        for text in ["go ahead", "OK, go ahead!", "@claude-1 Go ahead with this plan",
+                     "looks good, start building", "lgtm"]:
+            with self.subTest(text):
+                self.reset_calls()
+                c = self.make()
+                self.send(c, "build it")
+                srv.post_user_message(c, text, reply_to="claude-1" if "@" in text else None)
+                srv.worker(c)
+                self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1", "claude-2", "codex"])
+                self.assertEqual(c["messages"][2]["to"], [])  # (nobody answers the OK itself)
+                self.assertIn("following the plan above", self.calls()[1]["argv"][-1])
+                self.assertIsNone(c["flow"])
+
+    def test_go_ahead_with_a_change_is_feedback(self):
+        c = self.make()
+        self.send(c, "build it")
+        self.send(c, "go ahead but use sqlite")
+        self.assertEqual([caller(r) for r in self.calls()], ["Claude 1", "Claude 1"])
+        self.assertTrue(c["flow"]["waiting"])
+
+    def test_go_ahead_with_nothing_waiting_is_a_message(self):
+        c = self.chat(agents=["claude"])
+        self.send(c, "go ahead")
+        self.assertEqual(self.replies(c)[-1]["who"], "claude")
 
     def test_mention_while_waiting_keeps_waiting(self):
         c = self.make()
