@@ -246,12 +246,14 @@ until you press **Use this one**.
 | Talk only | no tools at all | read-only sandbox, told to only discuss | file, command, MCP and web-page tools denied | every tool denied | ask mode, told to only discuss | ✓ |
 | Read | read/search tools, `git diff/log/status`, tests (in the sandbox) | read-only sandbox | writes, commands and MCP tools denied | read/search tools | ask mode | – |
 | Edit files | edit tools in the folder, **no** commands | – | edits in the folder; commands and MCP tools denied | `auto_edit`: edits, no shell | code mode, no shell, no commits | – |
-| Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
+| Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox³ | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
 | Auto | auto mode: a classifier blocks risky actions | "approve for me": an automatic reviewer | – | – | – | – |
 
 - Under **👥 Edit team** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
   asks you to confirm.
 - **🔒 Talk-only lock** (in the panel) drops every agent to *Talk only* at once, and unlocking restores them.
+- ³ No internet. On Linux, with a Codex that has its network proxy, tests may still open and
+  connect to local ports (127.0.0.1) inside the sandbox's own private network.
 - Agents that can edit take turns (one at a time); read-only agents work in parallel.
 - After every reply the folder is compared before and after: a read-only agent that changed files,
   or a Tester that changed non-test code, gets a ⚠ under its reply.

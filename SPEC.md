@@ -209,10 +209,16 @@ New chat screen **grey that combination out and give the reason**. The app never
 | talk | ✅ `--tools ""` (no tools) | ⚠ read-only sandbox, told to only discuss¹ | ✅ Default mode + deny rules for read, write, command, MCP and URL tools | ✅ policy denying every tool | ⚠ ask mode, told to only discuss¹ | ✅ (has no tools) |
 | read | ✅ read tools + `git diff/log/status`, tests in the sandbox | ✅ `read-only` sandbox | ✅ deny write, command and MCP tools | ✅ `--approval-mode default` | ✅ ask mode | ❌ |
 | edit | ✅ edit tools, no Bash | ❌ no "edit but no commands" setting | ✅ deny command and MCP tools | ✅ `--approval-mode auto_edit` | ✅ code mode, shell commands off, no auto-commits | ❌ |
-| edit + commands | ✅ sandboxed Bash (bubblewrap / macOS) | ✅ `workspace-write` (bubblewrap / macOS) | ✅ `--sandbox --mode accept-edits`, tool policy `proceed-in-sandbox`, MCP denied (needs agy's sandbox)² | ✅ `yolo` inside `--sandbox` (needs Docker/Podman, or Seatbelt on macOS) | ❌ no sandbox | ❌ |
+| edit + commands | ✅ sandboxed Bash (bubblewrap / macOS) | ✅ `workspace-write` (bubblewrap / macOS)³ | ✅ `--sandbox --mode accept-edits`, tool policy `proceed-in-sandbox`, MCP denied (needs agy's sandbox)² | ✅ `yolo` inside `--sandbox` (needs Docker/Podman, or Seatbelt on macOS) | ❌ no sandbox | ❌ |
 | auto | ✅ auto mode | ✅ approve-for-me (needs the sandbox) | ❌² | ❌ | ❌ | ❌ |
 
 ¹ The AI can still read files; it's told to only discuss, and the after-reply check (§5.4) flags any change.
+³ No internet. On Linux, when `codex features list` lists `network_proxy` (checked once an hour), *edit + commands*
+adds `-c features.network_proxy=true -c sandbox_workspace_write.network_access=true`: the sandbox gets a network of its
+own with only its loopback (tests can listen on and connect to 127.0.0.1; the user's real local services are not
+reachable), and outside traffic only through Codex's proxy, which allows nothing unless the user's own Codex config
+allows domains (verified on codex-cli 0.172.0). Without the proxy feature, `network_access` alone would open the
+internet, so it's never sent then. Other systems: not checked, so not sent.
 ² Antigravity's rules come per run in `--settings` (never saved). A denied tool just fails and the agent carries on; a
 tool that would need approval is auto-denied in a headless `agy` turn (often ending it), so the app explains that error
 instead. *edit + commands*: commands run without asking but only inside agy's terminal sandbox, where the project

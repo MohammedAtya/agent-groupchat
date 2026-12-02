@@ -41,6 +41,8 @@ for _a in BUILTIN:
 # the agent's own run, so it counts as fetched already (an empty list: any name passes).
 from agent_groupchat.adapters.antigravity import AntigravityAdapter  # noqa: E402
 AntigravityAdapter._models.update(at=float("inf"), list=[], busy=False)
+from agent_groupchat.adapters.codex import CodexAdapter  # noqa: E402
+CodexAdapter._features.update(at=float("inf"), proxy=False)  # (tests that want it set it)
 
 
 class ChatTest(unittest.TestCase):

@@ -26,6 +26,9 @@ style, argv = sys.argv[1], sys.argv[2:]
 if argv == ["--version"]:  # the Test button
     print(f"fake {style} 1.0")
     sys.exit(0)
+if argv == ["features", "list"]:  # (codex: FAKE_FEATURES, e.g. "network_proxy  experimental  false")
+    print(os.environ.get("FAKE_FEATURES", ""))
+    sys.exit(0)
 prompt = argv[-1] if argv else ""  # (gemini: --prompt is last too)
 stdin_text = None
 if (style == "claude" and argv and argv[-1] != "--" and "--" not in argv) or \

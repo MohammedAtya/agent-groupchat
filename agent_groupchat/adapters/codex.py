@@ -2,7 +2,10 @@
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
+import time
 
 from ..skills import HOME, ancestors, scan_skill_dirs
 from . import base
@@ -19,6 +22,16 @@ def config(level):
         # automatic reviewer (guardian) approves or denies it, like Claude's auto mode.
         return conf + ["-c", 'approval_policy="on-request"', "-c", 'approvals_reviewer="auto_review"']
     return conf + ["-c", 'approval_policy="never"']
+
+
+# WORK level: tests may open and connect to local ports (127.0.0.1), but still no internet.
+# Codex's network proxy gives the sandbox a network of its own: only its own loopback, and
+# outside traffic only through the proxy, which allows nothing (unless the user's own
+# ~/.codex/config.toml allows some domains). Without the proxy feature, network_access would
+# mean the whole internet, so it is only asked for when this Codex lists the feature. Checked
+# on Linux only, so only there.
+LOCAL_NETWORK = ["-c", "features.network_proxy=true",
+                 "-c", "sandbox_workspace_write.network_access=true"]
 
 
 class CodexAdapter(Adapter):
@@ -39,7 +52,7 @@ class CodexAdapter(Adapter):
         "read": "READ: you may read files and run read-only commands (your sandbox is "
                 "read-only), but don't modify anything.",
         "work": "WORK: you may edit files and run commands inside the project folder "
-                "(workspace-write sandbox).",
+                "(workspace-write sandbox; no internet).",
         "auto": "AUTO: you may run commands and edit files where the user asks. You start "
                 "sandboxed to the project folder with no internet; if blocked, request escalated "
                 "permissions and the automatic reviewer will approve or deny. Risky actions are "
@@ -52,9 +65,32 @@ class CodexAdapter(Adapter):
     efforts = ("low", "medium", "high", "xhigh", "max")
     command = ["codex"]
 
+    _features = {"at": 0.0, "proxy": False}  # `codex features list`, remembered for an hour
+
+    def local_network(self):
+        """Can this Codex give its sandbox local ports without internet (see LOCAL_NETWORK)?"""
+        if not sys.platform.startswith("linux"):
+            return False
+        cache = self._features
+        if time.time() - cache["at"] > 3600:
+            from ..platform_support import resolve_command
+            try:
+                r = subprocess.run(resolve_command([*self.command, "features", "list"]),
+                                   capture_output=True, text=True, timeout=20,
+                                   stdin=subprocess.DEVNULL)
+                cache["proxy"] = r.returncode == 0 and any(
+                    line.split()[:1] == ["network_proxy"] and "removed" not in line
+                    for line in r.stdout.splitlines())
+            except (OSError, subprocess.SubprocessError):
+                cache["proxy"] = False
+            cache["at"] = time.time()
+        return cache["proxy"]
+
     def run(self, ctx, prompt, level):
         sid = ctx.session
         conf = config(level)
+        if level == "work" and self.local_network():
+            conf += LOCAL_NETWORK
         if ctx.model:
             conf += ["-c", f'model="{ctx.model}"']
         if ctx.effort:
