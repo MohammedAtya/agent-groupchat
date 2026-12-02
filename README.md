@@ -113,12 +113,19 @@ roles like Planner, Critic or a second opinion.
    | OS | Command |
    |---|---|
    | Linux (bash) | `echo 'export GEMINI_API_KEY="your-key"' >> ~/.bashrc && source ~/.bashrc` |
+   | fish | `set -Ux GEMINI_API_KEY "your-key"` |
    | macOS (zsh) | `echo 'export GEMINI_API_KEY="your-key"' >> ~/.zshrc && source ~/.zshrc` |
    | Windows | `setx GEMINI_API_KEY "your-key"`, then open a new terminal |
 
 2. **Restart agent-groupchat from that terminal.** It reads environment variables when it starts,
    so a running copy won't see a new key (stop it with Ctrl+C, or `pkill -f bin/agent-groupchat`).
-3. **⚙ Settings → Agents → + Add chat API**, fill in the row, **Save**, then **Test**:
+3. **Add it**, even in the middle of a chat: **👥 Edit team → + Add agent → "+ Chat API…"** (or
+   the **API key…** tile in **+ New**). Pick a preset (Gemini, GPT, OpenRouter, Groq, DeepSeek,
+   Mistral, Ollama, LM Studio), press **Test** to check it and list its models, pick a model, then
+   **Save & add**: it's saved for later chats and joins this one (Save the team panel). It reads
+   the chat so far on its first turn.
+
+   Or set it up in **⚙ Settings → Agents → + Add chat API**: fill in the row, **Save**, then **Test**:
 
    | Field | Example |
    |---|---|
@@ -128,7 +135,7 @@ roles like Planner, Critic or a second opinion.
    | Model | a model name from the provider's current list, e.g. `gemini-2.5-flash` |
    | Key: environment variable name | `GEMINI_API_KEY`: the variable's **name**, never the key (Settings refuses a value that looks like a key) |
 
-4. It now appears in the AI menu of **+ New chat**.
+4. It now appears among the AIs in **+ New** and in **+ Add agent**.
 
 | Provider | Base URL | Key |
 |---|---|---|

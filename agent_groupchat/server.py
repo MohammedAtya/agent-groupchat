@@ -406,10 +406,14 @@ def level_info(chat, aid):
     level = requested
     while rank(level) > 0 and not can_use(ad, level, sb):
         level = LEVELS[rank(level) - 1]
+    # "limited" warns when a role or your setting asks for more than it gets (a chat API as
+    # Reviewer can't read the files). Without either (a Participant's default), a chat API that
+    # only talks isn't held back: that's all it ever does, so no warning.
+    never = requested not in ad.levels and not a.get("level") and not a.get("roles")
     return {"level": level, "requested": requested, "default": default,
             "override": a.get("level"), "locked": bool(chat.get("lock")),
             "raised": bool(a.get("level")) and rank(a["level"]) > rank(default),
-            "limited": why_not(ad, requested, sb) if level != requested else "",
+            "limited": why_not(ad, requested, sb) if level != requested and not never else "",
             "choices": {lv: ("" if lv in ad.levels else ad.why_not(lv, True)) for lv in LEVELS}}
 
 
@@ -589,6 +593,34 @@ def check_team(t):
     return {"name": name, "agents": agents, "lock": bool(t.get("lock")),
             "fix_rounds": max(0, min(MAX_FIX_ROUNDS, int(t.get("fix_rounds", 1)))),
             "rounds": max(0, min(5, int(t.get("rounds", 1))))}
+
+
+def check_api(d):
+    """POST /api/apis/check: can the group chat reach this chat API (not saved yet)?
+    -> {ok, message, models}. Costs no tokens (it asks the API's /models)."""
+    from .adapters.openai_api import OpenAIChatAdapter
+    url, key_env = str(d.get("base_url") or "").strip(), str(d.get("key_env") or "").strip()
+    cfg.check_key_env([{"id": str(d.get("name") or "").strip() or "this", "key_env": key_env}])
+    parse_apis([{"id": "check", "name": "check", "base_url": url, "model": "check",
+                 "key_env": key_env}])  # (raises on a bad address or variable name)
+    ok, msg, models = OpenAIChatAdapter("check", "check", url, "", key_env).list_models()
+    return {"ok": ok, "message": msg, "models": models[:500]}
+
+
+def add_api(d):
+    """POST /api/apis/add: save one chat API to config.json (its id from its name) and make it
+    available right away. -> its id. Raises ValueError."""
+    apis = list(cfg.load(CONFIG_FILE).get("apis") or [])
+    taken = {a.id for a in ADAPTERS.values()} | {str(a.get("id") or "").lower() for a in apis}
+    base = re.sub(r"[^a-z0-9]+", "-", str(d.get("name") or "").lower()).strip("-")[:24] or "api"
+    if not re.match(r"[a-z0-9]", base):
+        base = "api-" + base
+    aid, k = base, 2
+    while aid in taken:
+        aid, k = f"{base}-{k}", k + 1
+    new = {"id": aid, **{k: str(d.get(k) or "").strip() for k in ("name", "base_url", "model", "key_env")}}
+    save_settings({"apis": apis + [new]})  # (checks it; raises ValueError)
+    return aid
 
 
 def save_settings(d):
@@ -3256,7 +3288,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   for a in c["agents"] + c.get("former", [])},
                                        "resume": {b: adapter_of(c, b).resume_hint(sid)
                                                   for b, sid in c["sessions"].items()
-                                                  if sid and agent(c, b)},
+                                                  if sid and agent(c, b)
+                                                  and adapter_of(c, b).resume_hint(sid)},
                                        "activity": activity.get(c["id"], {}),
                                        "busy": c["id"] in workers})
         with open(PAGE_FILE, "rb") as f:
@@ -3307,6 +3340,16 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 return self.send_json({"error": str(e)}, 400)
             return self.send_json({"ok": True})
+        if p == "/api/apis/check":  # "Test" in the Chat API form: before it's saved
+            try:
+                return self.send_json(check_api(d))
+            except ValueError as e:
+                return self.send_json({"ok": False, "message": str(e), "models": []})
+        if p == "/api/apis/add":  # "Save & add" in the Chat API form
+            try:
+                return self.send_json({"id": add_api(d)})
+            except (ValueError, TypeError) as e:
+                return self.send_json({"error": str(e)}, 400)
         if p == "/api/overlaps":  # the page's agent rows -> who would do the same work
             refresh_adapters()
             return self.send_json({"overlaps": overlaps_for_specs(d.get("agents"))})

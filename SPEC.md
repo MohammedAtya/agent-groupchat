@@ -98,6 +98,13 @@ Claude and Codex become the first two adapters and must behave **exactly as they
   color; what it still owed becomes *skipped*, and its failed replies can't be retried. Each change posts a system
   note ("➕ Codex 2 joined the chat as Reviewer", "➖ Codex left the chat") that the agents read as context; system
   notes never count as one agent addressing another.
+- **Chat APIs from where agents are added:** **+ Add agent** (👥 Edit team) offers the saved chat APIs and
+  "+ Chat API…"; the **API key…** tile in **+ New** opens the same form: presets (base URL + key variable name),
+  **Test** (`POST /api/apis/check`: the API's `/models` with the key from the server's environment; no tokens; it
+  lists the models for the Model box), **Save & add** (`POST /api/apis/add`: appended to config.json `apis` with an
+  id made from the name, then added as a new row / card). The key itself is never sent or saved.
+- A Participant chat API isn't shown as *limited*: talking is all it does. With a role that wants more (a Reviewer
+  that should read files), it still is.
 - Every agent's intro says what it runs on (or "your CLI's default model") and that only the user changes it, in
   **👥 Edit team**: not `/model` or the CLI's config, which don't apply to a CLI the group chat starts. The roster
   of the other agents names their model and effort when set.
