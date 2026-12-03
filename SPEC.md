@@ -158,7 +158,9 @@ twice, each agent can get a **focus**: a short area like `login`, `database`, `b
 - **What the agent is told** (in its intro, and in a `[System]` note when it changes):
   its own focus ("Your focus: login. Work on that area only…") and who else holds its role with which focus
   ("You share your role with Tester: Gemini (focus: database)"). Each workflow turn repeats it
-  (Lead: "your part only: login"; Tester/Reviewer: "Your focus: login. Check that area only.").
+  (Lead: "your part only: login"; Tester/Reviewer: "Your focus: login. Check that area only."; Planner/Critic:
+  "Your focus: security risks. Look at it from that angle.", but not the final-plan turn, which merges it all).
+  A focus is an area or angle, not a turn order: who plans first is the team order (↑ ↓).
   Agents in a role nobody else holds, without a focus, are told nothing new.
 - **Leads take turns on one message:** with 2+ Leads, a plain message still goes to every Lead, one at a time
   (edit lock, §6.3). Each Lead reads the chat **when its turn starts**, so the second Lead sees the first Lead's
@@ -272,7 +274,10 @@ For each user message in a chat with roles:
 - **A question, not a task:** on a new message (not your reply on a waiting plan), the first Planner is told it may
   answer a plain question or small talk and end with the line `NO PLAN`. Then the line is taken off (`meta.no_plan`),
   the flow ends there (no Critic, no final plan, no ⏸ wait), and every other agent in the flow answers your message
-  for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
+  for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. Each is asked to answer
+  from its role's angle where it helps (Lead: how much work each option is; Tester: how to test it and what's risky;
+  Critic: weak spots; Reviewer: what could be missed; Planner: the steps; plus its focus), and its role is shown under
+  the reply (`meta.role`). This offer goes to whoever
   takes the first turn, Planner or Critic.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work. Typing the OK instead of
   pressing **▶ Go ahead** works too: a reply (or a decision button) that starts with an OK ("go ahead", "ok, start

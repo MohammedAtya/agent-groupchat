@@ -272,6 +272,22 @@ class PlanPause(ChatTest):
         self.assertIsNone(c["flow"])
         self.assertFalse(srv.go_ahead(c))
 
+    def test_each_planning_turn_repeats_its_focus(self):
+        self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL"})
+        c = self.chat(agents=[a("claude", "planner", focus="overall design and steps"),
+                              a("codex", "planner", focus="security risks"),
+                              a("claude", "critic", focus="cost and scope"), a("claude", "lead")])
+        self.send(c, "build it")
+        prompts = [r["argv"][-1] for r in self.calls()]
+        self.assertEqual(len(prompts), 4)
+        for p, focus in zip(prompts, ["overall design and steps", "security risks", "cost and scope"]):
+            self.assertIn(f"Your focus: {focus}. Look at it from that angle.", p.split("(Workflow ·")[-1])
+        self.assertNotIn("Look at it from that angle", prompts[3].split("(Workflow ·")[-1])  # (the final plan: all of it)
+        self.rules()
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead")])
+        self.send(c, "build it")
+        self.assertNotIn("Your focus", self.calls()[-1]["argv"][-1].split("(Workflow ·")[-1])
+
     def test_planners_and_critics_take_turns_then_one_final_plan(self):
         self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL: one plan"},
                    {"if": "(Workflow · Critic", "reply": "CRITIC: too big"},
@@ -420,6 +436,23 @@ class PlanPause(ChatTest):
         self.assertEqual(lead[lead.index("--permission-mode") + 1], "dontAsk")  # read-only
         self.assertIsNone(c["flow"])
         self.assertEqual(set(c["messages"][0]["status"].values()), {"done"})
+
+    def test_each_answers_a_question_from_its_roles_angle(self):
+        self.rules({"if": "(Workflow · Planner: propose", "reply": "Ideas: diff mode.\nNO PLAN"})
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead", focus="backend"),
+                              a("codex", "tester"), a("codex", "reviewer", "critic"), a("claude")])
+        self.send(c, "what can we improve?")
+        notes = {caller(r) or r["style"]: r["argv"][-1].split("found nothing to plan")[-1]
+                 for r in self.calls()[1:]}
+        self.assertIn("answer from your role's angle (as Lead: how much work each option is and what "
+                      "you'd build first; your focus: backend)", notes["Claude 2"])
+        self.assertIn("(as Tester: how you'd test it and what's risky or hard to test)", notes["Codex 1"])
+        self.assertIn("as Critic: the weak spots", notes["Codex 2"])
+        self.assertIn("as Reviewer: what could go wrong", notes["Codex 2"])
+        self.assertNotIn("Claude 3", notes)  # (no role: it answers as usual, outside the flow)
+        self.assertEqual({m["who"]: (m.get("meta") or {}).get("role") for m in self.replies(c)},
+                         {"claude-1": "Planner", "claude-2": "Lead", "codex-1": "Tester",
+                          "codex-2": "Reviewer + Critic", "claude-3": None})
 
     def test_a_task_still_gets_the_whole_flow(self):
         c = self.full_team()
