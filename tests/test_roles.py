@@ -437,6 +437,23 @@ class PlanPause(ChatTest):
         self.assertIsNone(c["flow"])
         self.assertEqual(set(c["messages"][0]["status"].values()), {"done"})
 
+    def test_each_answers_a_question_from_its_roles_angle(self):
+        self.rules({"if": "(Workflow · Planner: propose", "reply": "Ideas: diff mode.\nNO PLAN"})
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead", focus="backend"),
+                              a("codex", "tester"), a("codex", "reviewer", "critic"), a("claude")])
+        self.send(c, "what can we improve?")
+        notes = {caller(r) or r["style"]: r["argv"][-1].split("found nothing to plan")[-1]
+                 for r in self.calls()[1:]}
+        self.assertIn("answer from your role's angle (as Lead: how much work each option is and what "
+                      "you'd build first; your focus: backend)", notes["Claude 2"])
+        self.assertIn("(as Tester: how you'd test it and what's risky or hard to test)", notes["Codex 1"])
+        self.assertIn("as Critic: the weak spots", notes["Codex 2"])
+        self.assertIn("as Reviewer: what could go wrong", notes["Codex 2"])
+        self.assertNotIn("Claude 3", notes)  # (no role: it answers as usual, outside the flow)
+        self.assertEqual({m["who"]: (m.get("meta") or {}).get("role") for m in self.replies(c)},
+                         {"claude-1": "Planner", "claude-2": "Lead", "codex-1": "Tester",
+                          "codex-2": "Reviewer + Critic", "claude-3": None})
+
     def test_a_task_still_gets_the_whole_flow(self):
         c = self.full_team()
         self.send(c, "build it")

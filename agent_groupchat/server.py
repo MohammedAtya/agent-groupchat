@@ -1523,8 +1523,35 @@ NO_PLAN_OFFER = (" But if the user's latest message is only a question or small 
                  "work (e.g. \"which model are you on?\"), don't make a plan: just answer it and "
                  f"end your reply with the line {NO_PLAN}. Then everyone answers it for themselves.")
 NO_PLAN_NOTE = ("\n\n(Workflow: {planner} found nothing to plan: the user's message above is a "
-                "question, not a task. Just answer it for yourself, briefly. No plan, no work, no "
+                "question, not a task. Just answer it for yourself, briefly.{angle} No plan, no work, no "
                 "tests and no VERDICT line.)")
+
+
+# What each role brings to a plain question (NO PLAN), so a Lead or a Tester doesn't answer like
+# everyone else: "what can we improve?" -> the Lead says what it costs, the Tester what's risky.
+ROLE_ANGLES = {"planner": "how you'd break it into steps",
+               "critic": "the weak spots and wrong assumptions",
+               "lead": "how much work each option is and what you'd build first",
+               "tester": "how you'd test it and what's risky or hard to test",
+               "reviewer": "what could go wrong or be missed, and what you'd check"}
+
+
+def workflow_roles(chat, bot):
+    return [r for r in role_list(chat, bot) if r.id != DEFAULT_ROLE]
+
+
+def role_angle(chat, bot):
+    """' Where it helps, answer from your role's angle (as Lead: …).' or '' (no role)."""
+    roles = workflow_roles(chat, bot)
+    if not roles:
+        return ""
+    parts = [f"as {r.name}: {ROLE_ANGLES[r.id]}" if r.id in ROLE_ANGLES else f"as {r.name}"
+             for r in roles]
+    focus = agent(chat, bot).get("focus")
+    if focus:
+        parts.append(f"your focus: {focus}")
+    return (" Where it helps, answer from your role's angle (" + "; ".join(parts) + "). A simple "
+            "question, like which model you run on, just needs its answer.")
 
 
 def fresh_flow(chat, f):
@@ -1849,12 +1876,13 @@ def answer_directly(chat, f, planner):
         others = [b for b in flow_agents(chat) if b != planner
                   and (user.get("status") or {}).get(b) in ("queued", "waiting")]
         f["i"] = len(f["stages"]) - 1  # (step_flow moves past the last stage: the flow ends)
-    note = NO_PLAN_NOTE.format(planner=display(chat, planner))
     for b in others:
         with lock:
             if chat["id"] in halted or chat.get("flow") is not f:
                 return  # stopped, or a new message came
-        ask(chat, b, note, cap="read", force=True)
+        note = NO_PLAN_NOTE.format(planner=display(chat, planner), angle=role_angle(chat, b))
+        ask(chat, b, note, cap="read", force=True,  # (its role shows under the reply)
+            role=" + ".join(r.name for r in workflow_roles(chat, b)) or None)
 
 
 def run_plan(chat, f, only=None):
