@@ -20,7 +20,8 @@ class AntigravityAgent(ChatTest):
     def settings(self, argv):
         return json.loads(argv[argv.index("--settings") + 1])
 
-    def test_each_level_denies_what_it_doesnt_allow(self):
+    @mock.patch.object(agy, "sandbox_problem", return_value="no sandbox here")
+    def test_each_level_denies_what_it_doesnt_allow(self, _):
         for level, denied in (("talk", {"read_file(*)", "write_file(*)", "command(*)"}),
                               ("read", {"write_file(*)", "command(*)"}),
                               ("edit", {"command(*)"})):
@@ -49,8 +50,28 @@ class AntigravityAgent(ChatTest):
         # in the user's own agy settings can't apply either
         self.assertEqual(st["permissions"], {"allow": [], "ask": [], "deny": ["mcp(*)"]})
 
+    def test_read_runs_checks_only_in_its_terminal_sandbox(self):
+        """A Reviewer (read) can run the tests and git diff, inside agy's sandbox, but its file
+        tools can't write; without the sandbox, no commands at all."""
+        with mock.patch.object(agy, "sandbox_problem", return_value=""):
+            c = self.chat(agents=[a(roles=["reviewer"])])
+            self.assertEqual(srv.level_info(c, "antigravity")["level"], "read")
+            self.send(c, "hi")
+            self.assertIn("run read-only checks (the tests", srv.ADAPTERS["antigravity"].mode_text("read"))
+        argv = self.argv()
+        self.assertIn("--sandbox", argv)
+        self.assertNotIn("--mode", argv)  # (no accept-edits)
+        st = self.settings(argv)
+        self.assertEqual(st["toolPermission"], "proceed-in-sandbox")
+        self.assertEqual(st["permissions"], {"allow": [], "ask": [], "deny": ["write_file(*)", "mcp(*)"]})
+        with mock.patch.object(agy, "sandbox_problem", return_value="no sandbox here"):
+            self.send(c, "again")
+            self.assertIn("commands are switched off", srv.ADAPTERS["antigravity"].mode_text("read"))
+        self.assertNotIn("--sandbox", self.argv())
+        self.assertIn("command(*)", self.settings(self.argv())["permissions"]["deny"])
+
     def test_every_level_overrides_saved_allow_and_ask_rules(self):
-        for level in ("talk", "read", "edit", "work"):
+        for level in ("talk", "read", "read+checks", "edit", "work"):
             with self.subTest(level=level):
                 p = json.loads(agy.settings(level))["permissions"]
                 self.assertEqual((p["allow"], p["ask"]), ([], []))

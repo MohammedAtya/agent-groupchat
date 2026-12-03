@@ -883,8 +883,9 @@ def has_flow(chat):
 def route(chat, m):
     """Who answers a user message directly: (agents, flow). flow=True means a plain message
     in a chat with roles: the participants answer it directly and the workflow does the rest."""
-    if m.get("mode") in ("race", "split", "split-feedback", "debate", "go"):  # step_race / step_debate
-        return [], False  # ("go": your OK on the plan, which go_ahead acted on)
+    if m.get("mode") in ("race", "split", "split-feedback", "debate", "go", "fix"):
+        return [], False  # (step_race / step_debate; "go": your OK on the plan, which go_ahead
+        #                    acted on; "fix": a 🔧 Fix round, which its flow runs)
     if m.get("mode") == "no-split":  # the Lead's flow, or just one agent
         return ([] if m.get("flow") else [m["only"]]), False
     if m.get("reply_to") in agent_ids(chat):  # a decision button: that agent only, whatever it says
@@ -1497,10 +1498,11 @@ def fixes_left_note(chat, f, fix):
     n, leads = chat.get("fix_rounds", 1), stage_agents(chat, "work")
     rounds = "no automatic fix rounds" if not n else \
         f"{f['fix']} automatic fix round{'s' if f['fix'] != 1 else ''}"
-    ask = f"@{leads[0]} fix what they found" if leads else "fix what they found"
+    lead = names_of(chat, leads[:1]) or "the Lead"
     return (f"⏹ The workflow stopped with problems still open: {names_of(chat, fix)} said "
-            f"VERDICT: FIX after {rounds} (🔁 Fix rounds in the side panel). To go on, send "
-            f"\"{ask}\", or raise 🔁 Fix rounds and ask again.")
+            f"VERDICT: FIX after {rounds} (🔁 Fix rounds in the side panel). Press 🔧 Fix it (or "
+            f"send \"fix it\") for another round: {lead} fixes what they found, then they check "
+            f"it again.")
 
 
 def plan_order(chat):
@@ -1578,8 +1580,15 @@ def stage_note(chat, bot, stage, f):
         return plan_note(chat, bot, f, who, plan_wrapper(chat, who))
     checkers = stage_agents(chat, "test") + stage_agents(chat, "review")
     focus = agent(chat, bot).get("focus")
+    if stage == "commit":
+        return COMMIT_NOTE.format(who=names_of(chat, checkers), ask=(
+            "The user turned on 📦 Commit when it passes, so commit it now." if chat.get("auto_commit")
+            else "If the user asked for a commit (in their request, the plan they OK'd or a note "
+                 f"with it), commit it now, as they asked. If nobody asked for one, reply exactly "
+                 f"{PASS}."))
     if stage == "work":
-        then = (f"After you, {names_of(chat, checkers)} check it." if checkers else
+        then = (f"After you, {names_of(chat, checkers)} check it. Don't commit or push in this "
+                "step: if a commit is wanted, it comes after their checks pass." if checkers else
                 "Then it goes back to the user.")
         theirs = sorted({x for m in chat["messages"][f["msg"]:] if m["who"] in leads
                          and m["who"] != bot for x in (m.get("meta") or {}).get("files") or []})
@@ -1587,12 +1596,15 @@ def stage_note(chat, bot, stage, f):
                  "already did above instead of redoing it"
                  + (f" (files they changed: {', '.join(theirs[:20])})" if theirs else "") + "."
                  if len(leads) > 1 else "")
-        if f["fix"]:
+        if f["fix"] or f.get("fixing"):
             mine = ("" if not focus else
                     f" (the ones in your area, {focus}; leave the others to the other Leads)"
                     if len(leads) > 1 else f" (your focus: {focus})")
-            return (f"\n\n(Workflow · Lead, fix round {f['fix']} of {chat.get('fix_rounds', 1)}: "
-                    f"the Tester/Reviewer found problems above. Fix them{mine}, then say briefly "
+            which = (f"fix round {f['fix']} of {chat.get('fix_rounds', 1)}: the Tester/Reviewer "
+                     "found problems above." if f["fix"] else
+                     "fix round: the Tester/Reviewer found problems above, and the user asked "
+                     "you to fix them.")
+            return (f"\n\n(Workflow · Lead, {which} Fix them{mine}, then say briefly "
                     f"what you changed.{turns} {then}{LOOSE_NOTE})")
         plan = " following the plan above" if "plan" in f["stages"] else ""
         part = f", your part only: {focus}" if focus else ""
@@ -1619,6 +1631,19 @@ def stage_note(chat, bot, stage, f):
             "requirements, risky edits. Read the files and, where your permissions allow, run "
             "read-only checks such as the tests or git diff, but do NOT modify any files. Say "
             f"concretely what to fix. {end})")
+
+
+COMMIT_NOTE = ("\n\n(Workflow · Lead, commit: {who} checked the work and found nothing to fix. "
+               "{ask} Commit only the files this work changed, on the current branch, with a short "
+               "message saying what it does. Never push unless the user asked for that too. If the "
+               "folder isn't a git repository, say so instead of creating one, unless the user "
+               "asked for that. Then say in one line what you committed.)")
+
+
+def flow_files(chat, f):
+    """Files the agents changed since the flow's message."""
+    return sorted({x for m in chat["messages"][f["msg"]:] if m["who"] in agent_ids(chat)
+                   for x in (m.get("meta") or {}).get("files") or []})
 
 
 def flow_stages(chat):
@@ -1652,6 +1677,42 @@ def approves(text):
     return bool(GO_AHEAD_RE.match(rest))
 
 
+FIX_RE = re.compile(
+    r"(?:(?:ok(?:ay)?|yes|yeah|yep|sure|please|now|go ahead and|go)[\s,.!]*)*"
+    r"(?:fix (?:it|them|these|those|that|this|everything|all of (?:it|them)|the (?:problems|issues|"
+    r"bugs|findings)|what (?:they|you|the \w+|\w+) (?:found|said))|(?:do|run|start|try) (?:a|another|"
+    r"one more|the) fix round|(?:another|one more) (?:fix )?round|fix round|fix|fixes)"
+    r"(?:[\s,]+please)?(?:[\s.!]*$|\s*[.,!;:(\-–—]|\s+(?:but|and|with|using|just|only|then|though)\b)",
+    re.I)
+FIX_TEXT = "🔧 Fix what they found"
+
+
+def asks_fix(text):
+    """'fix it', 'ok do a fix round', '@claude fix what they found' (also with a note after it):
+    after the workflow stopped on VERDICT: FIX, the user wants another round, like 🔧 Fix it."""
+    rest = re.sub(r"(?<![\w@])@[\w.-]+[,:]?", " ", text).strip()
+    return bool(FIX_RE.match(rest))
+
+
+def start_fix(chat, text=None):
+    """🔧 Fix it: another round after the workflow stopped on VERDICT: FIX: the Leads fix what the
+    Tester/Reviewer found, then they check it again (no new plan). Raises ValueError."""
+    with lock:
+        stages = [s for s in flow_stages(chat) if s in ("work", "test", "review")]
+        if not chat.get("fixable") or chat.get("flow") or "work" not in stages:
+            chat.pop("fixable", None)
+            raise ValueError("Nothing is waiting for a fix.")
+        halted.discard(chat["id"])
+        chat.pop("fixable")
+        inflow = {b for st in stages for b in stage_agents(chat, st)}
+        to = [b for b in agent_ids(chat) if b in inflow]
+        idx = add_msg(chat, "user", text or FIX_TEXT, to=to, status={b: "queued" for b in to},
+                      mode="fix")
+        chat["flow"] = {"msg": idx, "stages": stages, "i": 0, "fix": 0, "fixing": True,
+                        "waiting": False}
+        save(chat)
+
+
 def post_user_message(chat, text, sk=None, reply_to=None):
     """Add a user message. A plain message in a chat with roles starts the workflow, or,
     while the plan waits for your OK, goes back to the Planners as feedback ("go ahead" is
@@ -1662,6 +1723,10 @@ def post_user_message(chat, text, sk=None, reply_to=None):
         if reply_to in agent_ids(chat):
             extra["reply_to"] = reply_to
         f = chat.get("flow")
+        if chat.get("fixable") and not f and not sk and asks_fix(text):
+            start_fix(chat, text)
+            return
+        chat.pop("fixable", None)
         if f and f.get("waiting") and "plan" in f["stages"] and not sk and approves(text):
             add_msg(chat, "user", text, to=[], status={}, mode="go")
             go_ahead(chat)
@@ -1831,7 +1896,7 @@ def run_plan(chat, f, only=None):
 
 def run_stage(chat, f, stage):
     """Ask the agents of one stage. -> False if the flow can't go on (e.g. every Lead failed)."""
-    who = stage_agents(chat, stage)
+    who = stage_agents(chat, "work")[:1] if stage == "commit" else stage_agents(chat, stage)
     only = f.pop("only", None)
     if stage == "plan":  # (a Retry there may be a team member's answer to the planners)
         return run_plan(chat, f, only)
@@ -1841,11 +1906,14 @@ def run_stage(chat, f, stage):
         return True
 
     def role_name(b):
-        return next((r.name for r in role_list(chat, b) if r.stage == stage), "")
+        st = "work" if stage == "commit" else stage
+        return next((r.name for r in role_list(chat, b) if r.stage == st), "")
     opts = {b: {"role": role_name(b), "stage": stage, "force": True} for b in who}
     # each note is written when that agent's turn starts (a Lead's lists the earlier Leads' files)
     notes = {b: (lambda b=b: stage_note(chat, b, stage, f)) for b in who}
     res = parallel(chat, who, extras=notes, opts=opts)
+    if stage == "commit":  # (the last step: committed, or PASS when nobody asked for it)
+        return True
     if stage in ("test", "review"):
         with lock:
             for b in who:
@@ -1884,12 +1952,17 @@ def step_flow(chat):
         checks_done = stage in ("test", "review") and \
             not any(s in ("test", "review") for s in f["stages"][f["i"]:])
         if checks_done and "work" in f["stages"]:
-            fix = [b for b, v in f.get("verdicts", {}).items() if v == "FIX"]
+            verdicts = f.get("verdicts", {})
+            fix = [b for b, v in verdicts.items() if v == "FIX"]
+            f.pop("fixing", None)  # (a 🔧 Fix round's later rounds are the automatic ones)
             if fix and f["fix"] < chat.get("fix_rounds", 1):
                 f["fix"] += 1
                 f["i"] = f["stages"].index("work")
-            elif fix:
-                add_msg(chat, "system", fixes_left_note(chat, f, fix))
+            elif fix:  # 🔧 Fix it (or "fix it") runs another round
+                chat["fixable"] = {"at": add_msg(chat, "system", fixes_left_note(chat, f, fix))}
+            elif verdicts and all(v == "LGTM" for v in verdicts.values()) and flow_files(chat, f) \
+                    and "commit" not in f["stages"]:
+                f["stages"].append("commit")  # the Lead commits now (if asked: COMMIT_NOTE)
             f["verdicts"] = {}
         save(chat)
     return True
@@ -3434,7 +3507,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "imported": import_legacy()})
             cfg.update(CONFIG_FILE, legacy_import="dismissed")
             return self.send_json({"ok": True})
-        m = re.fullmatch(r"/api/chats/(\w+)/(send|settings|agents|go|delete|stop|retry|compact|git-init|race)", p)
+        m = re.fullmatch(r"/api/chats/(\w+)/(send|settings|agents|go|fix|delete|stop|retry|compact|git-init|race)", p)
         c = chats.get(m.group(1)) if m else None
         if not c:
             return self.send_json({"error": "not found"}, 404)
@@ -3448,6 +3521,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 halted.discard(c["id"])
             r = c.get("race")
+            if d.get("mode") in ("race", "debate", "split"):
+                c.pop("fixable", None)
             if d.get("mode") == "race":
                 try:
                     start_race(c, text)
@@ -3495,6 +3570,14 @@ class Handler(BaseHTTPRequestHandler):
             except (copies.GitError, OSError) as e:
                 return self.send_json({"error": f"Couldn't initialize git: {e}"}, 400)
             return self.send_json({"ok": True, "git": git_status(c["folder"], fresh=True)})
+        elif action == "fix":  # 🔧 Fix it: another round after VERDICT: FIX
+            if c["id"] in workers:
+                return self.send_json({"error": "They're still working. Try again when they finish."}, 409)
+            try:
+                start_fix(c)
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 409)
+            kick(c)
         elif action == "go":  # the plan (or the Split's parts) is OK: start the work
             if split_go(c):
                 kick(c)
@@ -3525,6 +3608,8 @@ class Handler(BaseHTTPRequestHandler):
                     c["lock"] = bool(d["lock"])
                 if "fix_rounds" in d:
                     c["fix_rounds"] = max(0, min(MAX_FIX_ROUNDS, int(d["fix_rounds"])))
+                if "auto_commit" in d:
+                    c["auto_commit"] = bool(d["auto_commit"])
                 if "rounds" in d:
                     c["rounds"] = max(0, min(5, int(d["rounds"])))
                 if d.get("title"):

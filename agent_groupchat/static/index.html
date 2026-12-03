@@ -475,7 +475,7 @@
     <button type="button" id="legacyImport">Import copies</button><button type="button" id="legacyNo">Not now</button></div>
   <div id="log"><div class="inner" id="inner"><div class="empty">Pick a chat on the left, or start a new one.</div></div></div>
   <div id="typing"></div>
-  <div id="flowbar" hidden><span id="flowtext"></span><button id="goBtn" type="button">▶ Go ahead</button></div>
+  <div id="flowbar" hidden><span id="flowtext"></span><button id="goBtn" type="button">▶ Go ahead</button><button id="fixBtn" type="button" hidden>🔧 Fix it</button></div>
   <div id="composer">
   <div id="menu" hidden></div>
   <div id="tray" hidden>
@@ -518,6 +518,8 @@
   <div class="set1" id="fixCtl" title="If the Tester or Reviewer finds problems, the Lead fixes them automatically this many times before it comes back to you"><span>🔁 Fix rounds</span>
     <select id="fixRounds"><option value="0">0</option><option value="1">1</option>
       <option value="2">2</option><option value="3">3</option></select></div>
+  <div class="set1" id="commitCtl" title="When the Tester and Reviewer pass the work (all LGTM), the Lead commits it, on the current branch, never pushed. Off: it commits only if you asked for a commit."><span>📦 Commit when it passes</span>
+    <button type="button" class="tog" id="commitBtn"></button></div>
   <h3>Actions</h3>
   <div class="pact">
     <button type="button" id="teamBtn" title="Who is in this chat, their order, roles, permissions, models and effort">👥 Edit team</button>
@@ -758,7 +760,13 @@ function showAgents() {  // the panel's Team cards + the faces shown in the head
 function showFlow() {
   const f = chat && chat.flow, wait = !!(f && f.waiting);
   const r = chat && chat.race, splitWait = !!(r && r.kind === 'split' && r.stage === 'await');
-  $('flowbar').hidden = !wait && !splitWait;
+  const fix = !!(chat && chat.fixable && !f && !chat.busy && !wait && !splitWait);
+  $('flowbar').hidden = !wait && !splitWait && !fix;
+  $('goBtn').hidden = fix; $('fixBtn').hidden = !fix;
+  if (fix) {
+    const leads = inStage('work');
+    $('flowtext').textContent = `⏹ The checks still found problems. ${listNames(leads.slice(0, 1)) || 'The Lead'} can fix them, then they check again.`;
+  }
   if (splitWait) {
     const n = Object.keys(r.parts || {}).length;
     $('flowtext').textContent = `⏸️ The Planner split the task into ${n} parts (see its message). Go ahead, or reply to change them.`;
@@ -865,6 +873,8 @@ async function refresh() {
   showAgents(); showFlow();
   $('rounds').value = String(c.rounds); $('fixRounds').value = String(c.fix_rounds ?? 1);
   $('fixCtl').hidden = !agentList.some(a => (a.roles || []).includes('lead'));
+  $('commitCtl').hidden = $('fixCtl').hidden;
+  $('commitBtn').classList.toggle('on', !!c.auto_commit); $('commitBtn').setAttribute('aria-pressed', String(!!c.auto_commit));
   $('lockBtn').classList.toggle('on', !!c.lock); $('lockBtn').setAttribute('aria-pressed', String(!!c.lock));
   $('folder').textContent = c.folder.replace(home, '~'); $('folder').title = c.folder;
   const rb = $('raceBtn'), canInit = !!(c.git && c.git.can_init);
@@ -1414,6 +1424,7 @@ function updateTo() {
     (chat && chat.race && chat.race.kind === 'split' && chat.race.stage === 'await');
   $('to').innerHTML = !text.trim() ? '' :
     (sk ? `→ runs <b>/${esc(sk.name)}</b> on ${list}` :
+     chat && chat.fixable && !chat.flow && !sk && asksFix(text) ? `→ 🔧 another fix round: ${inStage('work').slice(0, 1).map(nm).join('') || 'the Lead'} fixes what they found, then they check it again` :
      chat && chat.flow && chat.flow.waiting && approvesPlan(text) ? '→ ▶ goes ahead with the plan' +
        (inStage('work').length ? ` (${inStage('work').map(nm).join(' + ')} start${inStage('work').length > 1 ? '' : 's'} the work)` : '') :
      flow && waiting ? `→ back to ${inStage('plan').map(nm).join(' + ')} to change the plan` :
@@ -1431,6 +1442,15 @@ const GO_AHEAD_RE = new RegExp(
   "let'?s go|let'?s do it|approved?|lgtm|looks good|sounds good|ship it)" +
   "(?:\\s+(?:with|on)\\s+(?:this|the|that|your)\\s+plan)?(?:[\\s,]+please)?" +
   "(?:[\\s.!]*$|\\s*[.,!;:(\\-–—]|\\s+(?:but|and|with|using|just|only|then|though)\\b)", "i");
+const FIX_RE = new RegExp(  // (as the server's asks_fix())
+  "^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|please|now|go ahead and|go)[\\s,.!]*)*" +
+  "(?:fix (?:it|them|these|those|that|this|everything|all of (?:it|them)|the (?:problems|issues|" +
+  "bugs|findings)|what (?:they|you|the \\w+|\\w+) (?:found|said))|(?:do|run|start|try) (?:a|another|" +
+  "one more|the) fix round|(?:another|one more) (?:fix )?round|fix round|fix|fixes)" +
+  "(?:[\\s,]+please)?(?:[\\s.!]*$|\\s*[.,!;:(\\-–—]|\\s+(?:but|and|with|using|just|only|then|though)\\b)", "i");
+function asksFix(text) {
+  return FIX_RE.test(text.replace(/(^|[^\w@])@[\w.-]+[,:]?/g, '$1 ').trim());
+}
 function approvesPlan(text) {
   return GO_AHEAD_RE.test(text.replace(/(^|[^\w@])@[\w.-]+[,:]?/g, '$1 ').trim());
 }
@@ -1488,6 +1508,12 @@ $('lockBtn').onclick = async () => {
   await api(`/api/chats/${current}/settings`, {lock: !(chat && chat.lock)}); lastSig = ''; refresh(); loadList();
 };
 $('fixRounds').onchange = () => api(`/api/chats/${current}/settings`, {fix_rounds: +$('fixRounds').value});
+$('fixBtn').onclick = async () => {
+  const r = await api(`/api/chats/${current}/fix`, {}); if (r.error) alert(r.error); refresh();
+};
+$('commitBtn').onclick = async () => {
+  await api(`/api/chats/${current}/settings`, {auto_commit: !(chat && chat.auto_commit)}); lastSig = ''; refresh();
+};
 $('goBtn').onclick = async () => {
   const r = await api(`/api/chats/${current}/go`, {}); if (r.error) alert(r.error); refresh();
 };

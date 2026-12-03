@@ -9,7 +9,10 @@ ends the whole turn with no reply. So every level starts from Default mode (not 
 denies, with permission rules, each kind of tool it doesn't allow: a denied tool just
 fails and the agent carries on. Subagents and run_workflow scripts obey the same rules.
   talk  deny reading, writing, commands, MCP tools and URL reads
-  read  deny writing, commands and MCP tools
+  read  deny writing and MCP tools; commands (tests, git diff…) run only inside agy's terminal
+        sandbox, like at work, where agy's sandbox can start (else commands are denied too).
+        The file tools can't write; a command could still change the project folder (as a
+        test run can at Claude's read level), which the after-reply check flags.
   edit  deny commands and MCP tools; edits inside the project folder are allowed
   work  agy's terminal sandbox (--sandbox) in accept-edits mode with the tool policy
         "proceed-in-sandbox": commands run without asking but only inside the sandbox, where
@@ -41,6 +44,7 @@ from .base import Adapter, add_file, first_line, rel
 DENY = {
     "talk": ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)", "read_url(*)"],
     "read": ["write_file(*)", "command(*)", "mcp(*)"],
+    "read+checks": ["write_file(*)", "mcp(*)"],  # read, with commands in the terminal sandbox
     "edit": ["command(*)", "mcp(*)"],
     "work": ["mcp(*)"],
 }
@@ -51,14 +55,14 @@ NEEDS_APPROVAL = "headless mode cannot prompt"
 
 
 def settings(level):
-    """Per-run settings (never saved): Default mode plus the level's deny rules; at work,
-    commands proceed only inside the terminal sandbox. The allow and ask lists are always
+    """Per-run settings (never saved): Default mode plus the level's deny rules; at work (and
+    read+checks), commands proceed only inside the terminal sandbox. The allow and ask lists are always
     sent EMPTY: --settings keeps the lists it isn't given from the user's saved settings, and
     a saved allow rule (e.g. "always allow" clicked in agy) lets matching commands run
     unsandboxed when the sandbox can't start (verified on 1.5.18; empty lists stop it)."""
-    if level == "work":
+    if level in ("work", "read+checks"):
         return json.dumps({"agentMode": "", "toolPermission": "proceed-in-sandbox",
-                           "permissions": {"allow": [], "ask": [], "deny": DENY["work"]}})
+                           "permissions": {"allow": [], "ask": [], "deny": DENY[level]}})
     deny = DENY.get(level) or DENY["talk"]
     return json.dumps({"agentMode": "", "permissions": {"allow": [], "ask": [], "deny": deny}})
 
@@ -181,6 +185,17 @@ class AntigravityAdapter(Adapter):
                 "sandbox, where only the project folder can be changed.",
     }
 
+    def mode_text(self, level):
+        if level == "read" and self.read_checks():
+            return ("READ: you may read and search files and run read-only checks (the tests, "
+                    "git diff/log/status) in your terminal sandbox, but don't modify anything.")
+        return super().mode_text(level)
+
+    def read_checks(self):
+        """Read level with commands (tests, git diff) in agy's terminal sandbox: only where that
+        sandbox can start. Without it, agy would ask before each command (auto-denied)."""
+        return not sandbox_problem(self.command[0])
+
     def available(self, level, sandbox):
         if level == "work":  # needs agy's own terminal sandbox (not bubblewrap)
             return not sandbox_problem(self.command[0])
@@ -194,9 +209,12 @@ class AntigravityAdapter(Adapter):
     def run(self, ctx, prompt, level):
         sid = ctx.session
         text = prompt if sid else ctx.system_prompt + "\n\n" + prompt  # (intro: new sessions)
-        cmd = [*self.command, "--output-format", "stream-json", "--settings", settings(level)]
+        as_level = "read+checks" if level == "read" and self.read_checks() else level
+        cmd = [*self.command, "--output-format", "stream-json", "--settings", settings(as_level)]
         if level == "work":  # commands only inside the terminal sandbox; edits in the project
             cmd += ["--sandbox", "--mode", "accept-edits"]
+        elif as_level == "read+checks":  # commands only inside the sandbox; no edits
+            cmd += ["--sandbox"]
         if sid:
             cmd += ["--conversation", sid]
         if ctx.model:
