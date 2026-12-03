@@ -58,6 +58,8 @@ class Adapter:
 
     def run(self, ctx: RunContext, prompt: str, level: str):
         """Run one turn at permission `level`. -> (reply text, meta dict: files, cost, tokens).
+        A CLI that reports its whole session's totals gives session_cost / session_tokens
+        instead: the server keeps the last ones and shows each turn's part.
         Reply text starting with "(error)", "(stopped)" or "(timed out)" marks a failure."""
         raise NotImplementedError
 

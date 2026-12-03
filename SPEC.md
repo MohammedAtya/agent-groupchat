@@ -76,7 +76,11 @@ tests/
 Every AI is an adapter with the same small interface:
 - `detect()`: is it installed / reachable? (used for auto-detection and the **Test** button)
 - `levels()`: which permission levels this agent can **enforce** (see §5.3)
-- `run(session, prompt, level, folder, on_event)` → reply text, stats (time, cost, tokens, files changed), session id
+- `run(session, prompt, level, folder, on_event)` → reply text, stats (time, cost, tokens, files changed), session id.
+  Some CLIs report their whole session's totals: Claude Code's `total_cost_usd`, Codex's `turn.completed` usage and
+  Antigravity's result usage add up over resumed turns. Their adapters return `session_cost` / `session_tokens`; the
+  server keeps each agent's last totals per session (`chat.spent`) and shows each reply its own part (none for the
+  first reply of a session started before totals were kept).
 - `resume_hint(session)`: e.g. `claude -r <id>`, shown at the bottom of the chat
 
 Claude and Codex become the first two adapters and must behave **exactly as they do today** before anything else changes.

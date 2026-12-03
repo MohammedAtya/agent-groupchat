@@ -9,7 +9,8 @@ adapter code parses it. Controlled by environment variables:
               one shared file can interleave on Windows)
   FAKE_TIMES  a folder: one JSON file per run with its start and end time (for overlap tests)
   FAKE_RULES  JSON list of {"style"?, "if"?, "reply"?, "write"?: {path: text}, "exit"?: code,
-              "sleep"?: seconds, "cost"?: claude's total_cost_usd (the session's so far)};
+              "sleep"?: seconds, "cost"?: claude's total_cost_usd (the session's so far),
+              "usage"?: codex's turn.completed usage (the thread's so far)};
               the first rule whose style matches and whose "if" text is in its arguments
               (prompt or system prompt) wins.
 """
@@ -183,7 +184,7 @@ else:  # codex
         emit({"type": "item.completed", "item": {"type": "file_change", "changes": [
             {"path": os.path.abspath(p)} for p in writes]}})
     emit({"type": "item.completed", "item": {"type": "agent_message", "text": reply}})
-    emit({"type": "turn.completed", "usage": {"input_tokens": 20, "output_tokens": 3}})
+    emit({"type": "turn.completed", "usage": rule.get("usage", {"input_tokens": 20, "output_tokens": 3})})
     out = argv[argv.index("-o") + 1]
     with open(out, "w", encoding="utf-8") as f:
         f.write(reply)

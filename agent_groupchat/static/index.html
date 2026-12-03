@@ -133,7 +133,7 @@
   .md { white-space:normal; }
   .md > :first-child { margin-top:0; } .md > :last-child { margin-bottom:0; }
   .md p, .md ul, .md ol, .md blockquote, .md table, .md .code { margin:6px 0; }
-  .md ul, .md ol { padding-left:22px; } .md li { margin:2px 0; }
+  .md ul, .md ol { padding-inline-start:22px; } .md li { margin:2px 0; }
   .md h1, .md h2, .md h3, .md h4 { font-size:15px; margin:10px 0 4px; }
   .md h1, .md h2 { font-size:16px; }
   .md code { font-family:ui-monospace, monospace; font-size:13px; background:var(--hover);
@@ -146,7 +146,7 @@
               border:1px solid var(--border); border-radius:6px; background:var(--panel); opacity:.8; }
   .md .copy:hover { opacity:1; }
   .md .lang { position:absolute; top:7px; right:62px; font-size:11px; color:var(--muted); }
-  .md blockquote { border-left:3px solid var(--border); padding-left:10px; color:var(--muted); }
+  .md blockquote { border-inline-start:3px solid var(--border); padding-inline-start:10px; color:var(--muted); }
   .md table { border-collapse:collapse; display:block; overflow-x:auto; font-size:13px; }
   .md th, .md td { border:1px solid var(--border); padding:4px 8px; text-align:left; vertical-align:top; }
   .md th { background:var(--hover); }
@@ -495,7 +495,7 @@
       <div id="to"></div>
     </div>
     <div class="box">
-      <textarea id="t" placeholder="Message the group… (@name to ask one agent, / for skills)"></textarea>
+      <textarea id="t" dir="auto" placeholder="Message the group… (@name to ask one agent, / for skills)"></textarea>
       <div class="fbtns">
         <button type="button" id="stopBtn" hidden title="Stop the running replies (and the rest of this turn)">■ Stop</button>
         <button type="button" id="gitInit" hidden title="Make this folder a git repo (git init + a first commit; your files don't change). ⚡ Race needs it.">Initialize git here</button>
@@ -925,10 +925,10 @@ async function refresh() {
         v.textContent = meta.verdict === 'LGTM' ? '✓ LGTM' : '✗ needs fixes'; w.append(v);
       }
       const b = document.createElement('div');
-      if (m.who === 'user') b.textContent = m.text;          // your messages stay plain text
+      if (m.who === 'user') { b.textContent = m.text; b.dir = 'auto'; }  // your messages stay plain text
       else {  // AI replies: Markdown (the VERDICT: line shows as the badge above instead)
         const text = meta.verdict ? m.text.replace(/(^|\n)[^\n]*VERDICT:\s*\**\s*(LGTM|FIX)\b[^\n]*\s*$/i, '') : m.text;
-        b.className = 'md'; b.innerHTML = md(text);
+        b.className = 'md'; b.innerHTML = md(text); autoDir(b);
       }
       const body = m.who === 'user' ? d : document.createElement('div');
       if (m.who !== 'user') { body.className = 'mbody'; d.append(w, body); } else d.append(w);
@@ -989,6 +989,9 @@ const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c
 function blockStart(l, next) {
   return /^\u0000B\d+\u0000$/.test(l) || /^#{1,6}\s/.test(l) || /^>/.test(l) || LIST_RE.test(l) ||
          /^\s*([-*_])(\s*\1){2,}\s*$/.test(l) || (l.includes('|') && SEP_RE.test(next || ''));
+}
+function autoDir(el) {  // Arabic, Hebrew, Persian… right to left, per paragraph, list and heading
+  el.querySelectorAll('p, ul, ol, li, h1, h2, h3, h4, blockquote, th, td').forEach(e => { e.dir = 'auto'; });
 }
 function md(src) {
   const codes = [];

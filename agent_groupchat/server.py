@@ -1039,27 +1039,43 @@ def run_agent(chat, bot, prompt, level, folder=None, fresh=False):
         preview=lambda text, append=False: set_text(chat, bot, text, append),
         stream=lambda cmd, on_event, stdin=None: stream(chat, bot, cmd, on_event, cwd=folder, stdin=stdin))
     reply, meta = adapter_of(chat, bot).run(ctx, prompt, level)
-    if meta and "session_cost" in meta:
-        meta["cost"] = turn_cost(chat, bot, ctx.session, None if fresh else chat["sessions"].get(bot),
-                                 meta.pop("session_cost"))
+    totals = {k: meta.pop(f"session_{k}") for k in ("cost", "tokens") if f"session_{k}" in (meta or {})}
+    if totals:
+        meta.update(turn_share(chat, bot, ctx.session, None if fresh else chat["sessions"].get(bot),
+                               totals))
     return reply, meta
 
 
-def turn_cost(chat, bot, resumed, sid, total):
-    """This turn's cost, from a CLI that reports its session's running total (Claude Code).
-    resumed: the session this turn continued (None: a new one). sid: the session now."""
-    if not isinstance(total, (int, float)):
-        return None
+def turn_share(chat, bot, resumed, sid, totals):
+    """This turn's share of what a CLI reports for its whole session so far: Claude Code's cost,
+    Codex's and Antigravity's tokens. totals: {"cost": 1.2, "tokens": [in, out]}.
+    resumed: the session this turn continued (None: a new one). sid: the session now.
+    -> {key: this turn's part, or None if unknown}."""
     with lock:
         spent = chat.setdefault("spent", {})
         last = spent.get(bot)
+        if isinstance(last, list):  # (the first form: [session, cost])
+            last = {"sid": last[0], "cost": last[1]}
+        last = last if last and resumed and last.get("sid") == resumed else {}
         if sid:
-            spent[bot] = [sid, total]
-    if not resumed:
-        return total
-    if last and last[0] == resumed and total >= last[1]:
-        return total - last[1]
-    return None  # a session from before this was kept: its earlier turns are unknown
+            spent[bot] = {**last, "sid": sid, **{k: v for k, v in totals.items() if v is not None}}
+    out = {}
+    for k, now in totals.items():
+        if now is None or not resumed:
+            out[k] = now
+        else:  # None: a session from before this was kept, so its earlier turns are unknown
+            out[k] = minus(now, last.get(k))
+    return out
+
+
+def minus(now, before):
+    """now - before, for a number or a list of numbers; None if it can't be told."""
+    if isinstance(now, (int, float)) and isinstance(before, (int, float)) and now >= before:
+        return now - before
+    if isinstance(now, list) and isinstance(before, list) and len(now) == len(before) \
+            and all(a >= b for a, b in zip(now, before)):
+        return [a - b for a, b in zip(now, before)]
+    return None
 
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache",

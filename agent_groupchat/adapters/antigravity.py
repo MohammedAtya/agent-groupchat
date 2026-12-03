@@ -241,9 +241,10 @@ class AntigravityAdapter(Adapter):
         code, err, why = ctx.stream(cmd, on_event, stdin=stdin)
         res = out["result"] or {}
         u = res.get("usage") or {}
+        # (the result's usage is the whole conversation's so far: it adds up over --conversation)
         meta = {"files": out["files"], "cost": None,
-                "tokens": [u.get("input_tokens", 0) + u.get("cache_read_tokens", 0),
-                           u.get("output_tokens", 0)] if u else None}
+                "session_tokens": [u.get("input_tokens", 0) + u.get("cache_read_tokens", 0),
+                                   u.get("output_tokens", 0)] if u else None}
         if why:
             return f"({why})", meta
         # The last message is the answer (earlier ones are "let me check…" while it works).

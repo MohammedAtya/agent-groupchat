@@ -47,7 +47,7 @@ class StandaloneAdapters(unittest.TestCase):
                 self.assertEqual(len(seen["sessions"]), 1)
                 self.assertTrue(seen["steps"])
                 self.assertEqual(seen["preview"], f"fake {bot} reply")
-                self.assertIn("tokens", meta)
+                self.assertTrue({"tokens", "session_tokens"} & set(meta))  # (session's: its total)
 
     def test_every_adapter_reports_failures_as_error_text(self):
         os.environ["FAKE_RULES"] = json.dumps([{"exit": 1}])
