@@ -1557,19 +1557,21 @@ def plan_note(chat, bot, f, who, wrap=None, final=False, offer=False):
            if rest else f" Then {then}." if wrap else "")
     nxt += " After that, " if nxt else " Then "
     reply = " If an agent above asked you something, answer it." if who and bot != who[0] else ""
+    focus = agent(chat, bot).get("focus")  # (repeated each turn, as for Leads/Testers/Reviewers)
+    angle = f" Your focus: {focus}. Look at it from that angle." if focus else ""
     lead = next((b for b in who if has_role(chat, b, "planner")), None)
     if has_role(chat, bot, "planner"):
         if bot == lead or not lead:
             return ("\n\n(Workflow · Planner: propose a short, numbered plan for the user's latest "
                     "request and list any questions that must be answered first."
                     + (" Take what the agents above said into account." if reply else "")
-                    + f"{reply} Don't do the work.{nxt}{after}" + (NO_PLAN_OFFER if offer else "") + ")")
+                    + f"{angle}{reply} Don't do the work.{nxt}{after}" + (NO_PLAN_OFFER if offer else "") + ")")
         return (f"\n\n(Workflow · Planner: {display(chat, lead)} proposed a plan above. Build on it "
                 "instead of writing a new one: add what's missing and fix what's wrong, in a few "
-                f"points.{reply} Don't do the work.{nxt}{after})")
+                f"points.{angle}{reply} Don't do the work.{nxt}{after})")
     what = "the user's latest request" + (" and the plan above" if reply else "")
     return (f"\n\n(Workflow · Critic: challenge {what}: risks, wrong assumptions, what's missing. "
-            "Be brief and specific." + reply + f" Don't do the work.{nxt}{after}"
+            "Be brief and specific." + angle + reply + f" Don't do the work.{nxt}{after}"
             + (NO_PLAN_OFFER if offer else "") + ")")
 
 

@@ -272,6 +272,22 @@ class PlanPause(ChatTest):
         self.assertIsNone(c["flow"])
         self.assertFalse(srv.go_ahead(c))
 
+    def test_each_planning_turn_repeats_its_focus(self):
+        self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL"})
+        c = self.chat(agents=[a("claude", "planner", focus="overall design and steps"),
+                              a("codex", "planner", focus="security risks"),
+                              a("claude", "critic", focus="cost and scope"), a("claude", "lead")])
+        self.send(c, "build it")
+        prompts = [r["argv"][-1] for r in self.calls()]
+        self.assertEqual(len(prompts), 4)
+        for p, focus in zip(prompts, ["overall design and steps", "security risks", "cost and scope"]):
+            self.assertIn(f"Your focus: {focus}. Look at it from that angle.", p.split("(Workflow ·")[-1])
+        self.assertNotIn("Look at it from that angle", prompts[3].split("(Workflow ·")[-1])  # (the final plan: all of it)
+        self.rules()
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead")])
+        self.send(c, "build it")
+        self.assertNotIn("Your focus", self.calls()[-1]["argv"][-1].split("(Workflow ·")[-1])
+
     def test_planners_and_critics_take_turns_then_one_final_plan(self):
         self.rules({"if": "(Workflow · Planner, final plan", "reply": "FINAL: one plan"},
                    {"if": "(Workflow · Critic", "reply": "CRITIC: too big"},

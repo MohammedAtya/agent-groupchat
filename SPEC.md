@@ -158,7 +158,9 @@ twice, each agent can get a **focus**: a short area like `login`, `database`, `b
 - **What the agent is told** (in its intro, and in a `[System]` note when it changes):
   its own focus ("Your focus: login. Work on that area only…") and who else holds its role with which focus
   ("You share your role with Tester: Gemini (focus: database)"). Each workflow turn repeats it
-  (Lead: "your part only: login"; Tester/Reviewer: "Your focus: login. Check that area only.").
+  (Lead: "your part only: login"; Tester/Reviewer: "Your focus: login. Check that area only."; Planner/Critic:
+  "Your focus: security risks. Look at it from that angle.", but not the final-plan turn, which merges it all).
+  A focus is an area or angle, not a turn order: who plans first is the team order (↑ ↓).
   Agents in a role nobody else holds, without a focus, are told nothing new.
 - **Leads take turns on one message:** with 2+ Leads, a plain message still goes to every Lead, one at a time
   (edit lock, §6.3). Each Lead reads the chat **when its turn starts**, so the second Lead sees the first Lead's
