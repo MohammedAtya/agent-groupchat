@@ -189,11 +189,16 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 - A plain question isn't planned: if your new message needs no work ("which model are you
   on?"), the first Planner just answers it, and everyone else answers it too, read-only, with
   no plan, tests or verdicts. They answer one at a time, in the team's order.
-- After the plan, the chat waits: press **▶ Go ahead** (or just type "go ahead"), or reply to
-  change the plan.
+- After the plan, the chat waits: press **▶ Go ahead** (or type "go", "go ahead"; a note after
+  it goes to the Lead with the plan: "go, but commit locally only"), or reply to change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
   automatically (0–3 rounds, default 1), then it comes back to you. If they still say FIX after
-  the last round, a ⏹ note says who did and how to go on ("@claude fix what they found").
+  the last round, a ⏹ note says who did, and **🔧 Fix it** (or typing "fix it", "do a fix
+  round") runs one more round: the Lead fixes, then they check again, with no new plan.
+- **Commits come after the checks.** The Lead is told not to commit while the Tester and
+  Reviewer still have to check. When they all say LGTM and files changed, the Lead commits, if
+  you asked for a commit (or turn on **📦 Commit when it passes** in the panel). Never pushed
+  unless you asked.
 - An agent can hold several roles (it gets the highest default); several agents can share a role.
   The same agent can't be Lead *and* Reviewer of its own work (two copies of one AI can).
 - **Several agents in one role? Give each a focus**, e.g. *Tester 1* "login", *Tester 2* "database",
@@ -244,7 +249,7 @@ until you press **Use this one**.
 | Permission | Claude Code | Codex | Antigravity | Gemini CLI | Aider | Chat API |
 |---|---|---|---|---|---|---|
 | Talk only | no tools at all | read-only sandbox, told to only discuss | file, command, MCP and web-page tools denied | every tool denied | ask mode, told to only discuss | ✓ |
-| Read | read/search tools, `git diff/log/status`, tests (in the sandbox) | read-only sandbox | writes, commands and MCP tools denied | read/search tools | ask mode | – |
+| Read | read/search tools, `git diff/log/status`, tests (in the sandbox) | read-only sandbox (tests run; network tests can't) | write and MCP tools denied; commands (tests, git diff) only in its terminal sandbox⁴ | read/search tools | ask mode | – |
 | Edit files | edit tools in the folder, **no** commands | – | edits in the folder; commands and MCP tools denied | `auto_edit`: edits, no shell | code mode, no shell, no commits | – |
 | Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox³ | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
 | Auto | auto mode: a classifier blocks risky actions | "approve for me": an automatic reviewer | – | – | – | – |
@@ -252,6 +257,9 @@ until you press **Use this one**.
 - Under **👥 Edit team** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
   asks you to confirm.
 - **🔒 Talk-only lock** (in the panel) drops every agent to *Talk only* at once, and unlocking restores them.
+- ⁴ So a Reviewer can run the tests. Where agy's sandbox can't start, commands are denied. A
+  command could still change files in the project folder (a test run can, at any AI's Read
+  level); the after-reply check flags it with ⚠.
 - ³ No internet. On Linux, with a Codex that has its network proxy, tests may still open and
   connect to local ports (127.0.0.1) inside the sandbox's own private network.
 - Agents that can edit take turns (one at a time); read-only agents work in parallel.

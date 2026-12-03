@@ -247,6 +247,14 @@ class CodexCommand(ChatTest):
         self.assertEqual(r["meta"]["tokens"], [20, 3])
         self.assertNotIn("cost", r["meta"])
 
+
+    def test_tokens_are_each_replys_own(self):
+        """Codex reports the whole thread's tokens so far: each reply shows its part."""
+        c = self.chat(agents=["codex"])
+        self.send(c, "one")
+        self.rules({"style": "codex", "usage": {"input_tokens": 50, "output_tokens": 10}})
+        self.send(c, "two")
+        self.assertEqual([r["meta"]["tokens"] for r in self.replies(c)], [[20, 3], [30, 7]])
     def test_failure_becomes_error_reply(self):
         self.rules({"style": "codex", "exit": 2})
         c = self.run_one("read")

@@ -141,8 +141,9 @@ class CodexAdapter(Adapter):
         finally:
             os.unlink(outfile)
         u = out["usage"] or {}
+        # (turn.completed's usage is the whole thread's so far: it adds up over `resume`)
         meta = {"files": out["files"], "cost": None,
-                "tokens": [u.get("input_tokens", 0), u.get("output_tokens", 0)] if u else None}
+                "session_tokens": [u.get("input_tokens", 0), u.get("output_tokens", 0)] if u else None}
         if why:
             return f"({why})", meta
         return (text or error_text(None, err, code)), meta

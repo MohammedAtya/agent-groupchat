@@ -76,7 +76,11 @@ tests/
 Every AI is an adapter with the same small interface:
 - `detect()`: is it installed / reachable? (used for auto-detection and the **Test** button)
 - `levels()`: which permission levels this agent can **enforce** (see §5.3)
-- `run(session, prompt, level, folder, on_event)` → reply text, stats (time, cost, tokens, files changed), session id
+- `run(session, prompt, level, folder, on_event)` → reply text, stats (time, cost, tokens, files changed), session id.
+  Some CLIs report their whole session's totals: Claude Code's `total_cost_usd`, Codex's `turn.completed` usage and
+  Antigravity's result usage add up over resumed turns. Their adapters return `session_cost` / `session_tokens`; the
+  server keeps each agent's last totals per session (`chat.spent`) and shows each reply its own part (none for the
+  first reply of a session started before totals were kept).
 - `resume_hint(session)`: e.g. `claude -r <id>`, shown at the bottom of the chat
 
 Claude and Codex become the first two adapters and must behave **exactly as they do today** before anything else changes.
@@ -207,7 +211,7 @@ New chat screen **grey that combination out and give the reason**. The app never
 | Level | Claude Code | Codex | Antigravity | Gemini CLI | Aider | Chat API |
 |---|---|---|---|---|---|---|
 | talk | ✅ `--tools ""` (no tools) | ⚠ read-only sandbox, told to only discuss¹ | ✅ Default mode + deny rules for read, write, command, MCP and URL tools | ✅ policy denying every tool | ⚠ ask mode, told to only discuss¹ | ✅ (has no tools) |
-| read | ✅ read tools + `git diff/log/status`, tests in the sandbox | ✅ `read-only` sandbox | ✅ deny write, command and MCP tools | ✅ `--approval-mode default` | ✅ ask mode | ❌ |
+| read | ✅ read tools + `git diff/log/status`, tests in the sandbox | ✅ `read-only` sandbox | ✅ deny write and MCP tools; commands only in agy's terminal sandbox (`--sandbox`, `proceed-in-sandbox`), so a Reviewer can run the tests; where that sandbox can't start, commands denied too | ✅ `--approval-mode default` | ✅ ask mode | ❌ |
 | edit | ✅ edit tools, no Bash | ❌ no "edit but no commands" setting | ✅ deny command and MCP tools | ✅ `--approval-mode auto_edit` | ✅ code mode, shell commands off, no auto-commits | ❌ |
 | edit + commands | ✅ sandboxed Bash (bubblewrap / macOS) | ✅ `workspace-write` (bubblewrap / macOS)³ | ✅ `--sandbox --mode accept-edits`, tool policy `proceed-in-sandbox`, MCP denied (needs agy's sandbox)² | ✅ `yolo` inside `--sandbox` (needs Docker/Podman, or Seatbelt on macOS) | ❌ no sandbox | ❌ |
 | auto | ✅ auto mode | ✅ approve-for-me (needs the sandbox) | ❌² | ❌ | ❌ | ❌ |
@@ -271,17 +275,31 @@ For each user message in a chat with roles:
   for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
   takes the first turn, Planner or Critic.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work. Typing the OK instead of
-  pressing **▶ Go ahead** works too: a reply (or a decision button) that is only an OK ("go ahead", "ok, start
+  pressing **▶ Go ahead** works too: a reply (or a decision button) that starts with an OK ("go ahead", "ok, start
   building", "@claude-1 Go ahead with this plan", "lgtm") is saved with `mode: "go"`, asks nobody, and goes ahead.
-  Anything more ("go ahead but use sqlite") is feedback on the plan.
+  A note after the OK, set off by a mark or but/and/with… ("go. but keep it private", "Go (local commit only)", "go
+  ahead but use sqlite"), stays in the message, so the Leads read it with the plan. Anything else ("go back to step
+  2", "start over", "ok but change step 2") is feedback on the plan. While you type, the hint under the box says
+  which one it is.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.
 
 ### 6.2 Automatic fixes
 If the Tester or Reviewer finds problems, the Lead automatically does **1** round of fixes, then it comes back to you.
 Per-chat setting: 0–3 rounds. If a Tester or Reviewer still says `VERDICT: FIX` after the last round, a system note
-(⏹) names them and says how to go on (`@lead fix what they found`, or raise 🔁 Fix rounds), instead of stopping
-silently.
+(⏹) names them, instead of stopping silently, and the chat keeps `fixable`. **🔧 Fix it** in the flow bar
+(`POST …/fix`), or a message that asks for it ("fix it", "ok do a fix round", "@claude fix what they found", also with
+a note after it), runs one more round without a new plan: a user message (`mode: "fix"`), then work → test → review,
+the Lead told the user asked it to fix what they found. Its automatic fix rounds follow as usual. Any other message
+drops the offer ("fix the login page too" is a new task).
+
+### 6.2a Commit after the checks
+With a Tester or Reviewer, the Lead's work (and fix) note says not to commit or push in that step. When every verdict
+of the last check is `VERDICT: LGTM` and files changed in the flow, a **commit** step follows: the first Lead is
+asked to commit only this work's files on the current branch, never to push unless asked, and not to create a
+repository unless asked. With **📦 Commit when it passes** (per chat, `auto_commit`, off by default) it commits;
+otherwise only if the user asked for a commit (request, approved plan or a note), else it replies `PASS` (not
+posted). No commit step after FIX, a missing verdict, or no changed files.
 
 ### 6.2b Loose ends
 Leads (also in fix rounds) and Race/Split agents are asked to end with a `LOOSE ENDS:` line and one `- item` per line

@@ -122,7 +122,7 @@ class Flow(ChatTest):
         note = self.replies(c)[-1]["text"]  # who says so, and how to go on
         self.assertIn("⏹ The workflow stopped with problems still open: Codex said VERDICT: FIX "
                       "after 1 automatic fix round", note)
-        self.assertIn('send "@claude fix what they found"', note)
+        self.assertIn('Press 🔧 Fix it (or send "fix it") for another round: Claude fixes', note)
         srv.handoffs(c, [])
         self.assertEqual(len(self.calls()), 4)  # (the note itself wakes nobody)
 
@@ -178,6 +178,77 @@ class Flow(ChatTest):
         self.send(c, "@codex quick question")
         self.assertEqual([m["who"] for m in self.replies(c)], ["codex"])
         self.assertIsNone(c["flow"])
+
+
+class FixItAndCommit(ChatTest):
+    """🔧 Fix it after the workflow stopped on VERDICT: FIX, and the Lead's commit after all LGTM."""
+    def stopped_on_fix(self, **kw):
+        self.rules({"style": "codex", "reply": FIX})
+        c = self.chat(agents=[a("claude", "planner"), a("claude", "lead"), a("codex", "reviewer")],
+                      fix_rounds=0, **kw)
+        self.send(c, "build it")
+        srv.go_ahead(c)
+        srv.worker(c)
+        self.assertTrue(c.get("fixable"))
+        self.assertIn("Press 🔧 Fix it", self.replies(c)[-1]["text"])
+        self.reset_calls()
+        return c
+
+    def test_fix_it_is_a_round_without_a_new_plan(self):
+        for start in (lambda c: srv.start_fix(c), lambda c: srv.post_user_message(c, "ok do a fix round"),
+                      lambda c: srv.post_user_message(c, "@claude-2 fix what they found, and add a test")):
+            with self.subTest():
+                c = self.stopped_on_fix()
+                start(c)
+                srv.worker(c)
+                self.assertEqual([caller(r) or r["style"] for r in self.calls()], ["Claude 2", "codex"])  # no Planner
+                lead = self.calls()[0]["argv"][-1]
+                self.assertIn("the user asked you to fix them", lead)
+                self.assertIn("VERDICT: FIX", lead)  # (what the Reviewer found)
+                self.assertEqual(c["messages"][-1]["who"], "system")  # still FIX: offered again
+                self.assertTrue(c.get("fixable"))
+
+    def test_anything_else_drops_the_offer(self):
+        c = self.stopped_on_fix()
+        self.send(c, "fix the login page too")  # (a new task: the whole workflow)
+        self.assertFalse(c.get("fixable"))
+        self.assertIn("(Workflow · Planner", self.calls()[0]["argv"][-1])
+        self.assertRaises(ValueError, srv.start_fix, c)
+
+    def test_lead_commits_after_everyone_passes(self):
+        self.rules({"style": "claude", "if": "Workflow · Lead: do", "write": {"app.py": "x = 1\n"}},
+                   {"style": "codex", "reply": LGTM})
+        c = self.chat(agents=[a("claude", "lead"), a("codex", "tester"), a("codex", "reviewer")])
+        self.send(c, "build it")
+        work = self.calls("claude")[0]["argv"][-1]
+        self.assertIn("Don't commit or push in this step", work)
+        self.assertEqual([caller(r) for r in self.calls()], ["Claude", "Codex 1", "Codex 2", "Claude"])
+        commit = self.calls("claude")[1]["argv"][-1]
+        self.assertIn("(Workflow · Lead, commit: Codex 1 and Codex 2 checked the work", commit)
+        self.assertIn("If nobody asked for one, reply exactly PASS", commit)
+        self.assertEqual(self.replies(c)[-1]["meta"]["stage"], "commit")
+        self.assertIsNone(c["flow"])
+
+    def test_commit_when_it_passes_setting(self):
+        self.rules({"style": "claude", "if": "Workflow · Lead: do", "write": {"app.py": "x = 1\n"}},
+                   {"style": "codex", "reply": LGTM})
+        c = self.chat(agents=[a("claude", "lead"), a("codex", "reviewer")])
+        c["auto_commit"] = True
+        self.send(c, "build it")
+        self.assertIn("turned on 📦 Commit when it passes, so commit it now",
+                      self.calls("claude")[-1]["argv"][-1])
+
+    def test_no_commit_step_without_changes_or_with_fix(self):
+        for rules in ([{"style": "codex", "reply": LGTM}],  # nothing changed
+                      [{"style": "claude", "write": {"app.py": "x = 1\n"}}, {"style": "codex", "reply": FIX}],
+                      [{"style": "claude", "write": {"app.py": "x = 1\n"}},
+                       {"style": "codex", "reply": "Looks fine, no verdict line."}]):
+            with self.subTest(rules=rules):
+                self.reset_calls()
+                self.rules(*rules)
+                c = self.chat(agents=[a("claude", "lead"), a("codex", "reviewer")], fix_rounds=0)
+                self.send(c, "build it")
+                self.assertEqual([caller(r) for r in self.calls()], ["Claude", "Codex"])
 
 
 class PlanPause(ChatTest):
@@ -390,12 +461,28 @@ class PlanPause(ChatTest):
                 self.assertIn("following the plan above", self.calls()[1]["argv"][-1])
                 self.assertIsNone(c["flow"])
 
-    def test_go_ahead_with_a_change_is_feedback(self):
-        c = self.make()
-        self.send(c, "build it")
-        self.send(c, "go ahead but use sqlite")
-        self.assertEqual([caller(r) for r in self.calls()], ["Claude 1", "Claude 1"])
-        self.assertTrue(c["flow"]["waiting"])
+    def test_go_ahead_with_a_note_goes_ahead_and_the_lead_reads_it(self):
+        for text in ["go ahead but use sqlite", "go . but use sqlite, not a public repo",
+                     "@claude-1 Go (use sqlite)", "ok go, use sqlite"]:
+            with self.subTest(text):
+                self.reset_calls()
+                c = self.make()
+                self.send(c, "build it")
+                self.send(c, text)
+                self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1", "claude-2", "codex"])
+                self.assertIn(text, self.calls()[1]["argv"][-1])  # the Lead's turn
+                self.assertIsNone(c["flow"])
+
+    def test_other_replies_are_feedback(self):
+        for text in ["go back to step 2", "start over with a smaller plan", "use sqlite",
+                     "ok but change step 2 first", "don't go ahead yet"]:
+            with self.subTest(text):
+                self.reset_calls()
+                c = self.make()
+                self.send(c, "build it")
+                self.send(c, text)
+                self.assertEqual([caller(r) for r in self.calls()], ["Claude 1", "Claude 1"])
+                self.assertTrue(c["flow"]["waiting"])
 
     def test_go_ahead_with_nothing_waiting_is_a_message(self):
         c = self.chat(agents=["claude"])
