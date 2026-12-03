@@ -113,12 +113,19 @@ roles like Planner, Critic or a second opinion.
    | OS | Command |
    |---|---|
    | Linux (bash) | `echo 'export GEMINI_API_KEY="your-key"' >> ~/.bashrc && source ~/.bashrc` |
+   | fish | `set -Ux GEMINI_API_KEY "your-key"` |
    | macOS (zsh) | `echo 'export GEMINI_API_KEY="your-key"' >> ~/.zshrc && source ~/.zshrc` |
    | Windows | `setx GEMINI_API_KEY "your-key"`, then open a new terminal |
 
 2. **Restart agent-groupchat from that terminal.** It reads environment variables when it starts,
    so a running copy won't see a new key (stop it with Ctrl+C, or `pkill -f bin/agent-groupchat`).
-3. **⚙ Settings → Agents → + Add chat API**, fill in the row, **Save**, then **Test**:
+3. **Add it**, even in the middle of a chat: **👥 Edit team → + Add agent → "+ Chat API…"** (or
+   the **API key…** tile in **+ New**). Pick a preset (Gemini, GPT, OpenRouter, Groq, DeepSeek,
+   Mistral, Ollama, LM Studio), press **Test** to check it and list its models, pick a model, then
+   **Save & add**: it's saved for later chats and joins this one (Save the team panel). It reads
+   the chat so far on its first turn.
+
+   Or set it up in **⚙ Settings → Agents → + Add chat API**: fill in the row, **Save**, then **Test**:
 
    | Field | Example |
    |---|---|
@@ -128,7 +135,7 @@ roles like Planner, Critic or a second opinion.
    | Model | a model name from the provider's current list, e.g. `gemini-2.5-flash` |
    | Key: environment variable name | `GEMINI_API_KEY`: the variable's **name**, never the key (Settings refuses a value that looks like a key) |
 
-4. It now appears in the AI menu of **+ New chat**.
+4. It now appears among the AIs in **+ New** and in **+ Add agent**.
 
 | Provider | Base URL | Key |
 |---|---|---|
@@ -182,9 +189,11 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 - A plain question isn't planned: if your new message needs no work ("which model are you
   on?"), the first Planner just answers it, and everyone else answers it too, read-only, with
   no plan, tests or verdicts. They answer one at a time, in the team's order.
-- After the plan, the chat waits: press **▶ Go ahead**, or reply to change the plan.
+- After the plan, the chat waits: press **▶ Go ahead** (or just type "go ahead"), or reply to
+  change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
-  automatically (0–3 rounds, default 1), then it comes back to you.
+  automatically (0–3 rounds, default 1), then it comes back to you. If they still say FIX after
+  the last round, a ⏹ note says who did and how to go on ("@claude fix what they found").
 - An agent can hold several roles (it gets the highest default); several agents can share a role.
   The same agent can't be Lead *and* Reviewer of its own work (two copies of one AI can).
 - **Several agents in one role? Give each a focus**, e.g. *Tester 1* "login", *Tester 2* "database",
@@ -237,12 +246,14 @@ until you press **Use this one**.
 | Talk only | no tools at all | read-only sandbox, told to only discuss | file, command, MCP and web-page tools denied | every tool denied | ask mode, told to only discuss | ✓ |
 | Read | read/search tools, `git diff/log/status`, tests (in the sandbox) | read-only sandbox | writes, commands and MCP tools denied | read/search tools | ask mode | – |
 | Edit files | edit tools in the folder, **no** commands | – | edits in the folder; commands and MCP tools denied | `auto_edit`: edits, no shell | code mode, no shell, no commits | – |
-| Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
+| Edit + run commands | edits + commands, sandboxed to the folder | `workspace-write` sandbox³ | edits + commands in its terminal sandbox (only the project folder is writable) | `yolo` inside Gemini's sandbox | – | – |
 | Auto | auto mode: a classifier blocks risky actions | "approve for me": an automatic reviewer | – | – | – | – |
 
 - Under **👥 Edit team** (in the panel) you can raise or lower any agent's permission; ⚠ marks a raised one, and Auto
   asks you to confirm.
 - **🔒 Talk-only lock** (in the panel) drops every agent to *Talk only* at once, and unlocking restores them.
+- ³ No internet. On Linux, with a Codex that has its network proxy, tests may still open and
+  connect to local ports (127.0.0.1) inside the sandbox's own private network.
 - Agents that can edit take turns (one at a time); read-only agents work in parallel.
 - After every reply the folder is compared before and after: a read-only agent that changed files,
   or a Tester that changed non-test code, gets a ⚠ under its reply.

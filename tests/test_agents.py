@@ -6,6 +6,7 @@ what permissions an agent gets.
 import os
 import re
 import unittest
+from unittest import mock
 
 from tests.helpers import ChatTest, srv
 
@@ -131,6 +132,21 @@ class ClaudeCommand(ChatTest):
         self.assertEqual(r["meta"]["for"], [0])
         self.assertEqual(c["messages"][0]["status"], {"claude": "done"})
 
+    def test_cost_is_each_replys_own(self):
+        """Claude Code reports what its whole session cost so far: each reply shows its part."""
+        self.rules({"style": "claude", "cost": 0.05})
+        c = self.chat(agents=["claude"])
+        self.send(c, "one")
+        self.rules({"style": "claude", "cost": 0.08})
+        self.send(c, "two")
+        self.assertEqual([round(r["meta"]["cost"], 6) for r in self.replies(c)], [0.05, 0.03])
+        c["spent"] = {}  # a session from before costs were kept: its share is unknown
+        self.send(c, "three")
+        self.assertIsNone(self.replies(c)[-1]["meta"].get("cost"))  # (not shown)
+        c["sessions"]["claude"] = None  # a new session (🗜 Compact): its total is all its own
+        self.send(c, "four")
+        self.assertEqual(self.replies(c)[-1]["meta"]["cost"], 0.08)
+
     def test_failure_becomes_error_reply(self):
         self.rules({"style": "claude", "exit": 3})
         c = self.run_one("read")
@@ -173,6 +189,31 @@ class CodexCommand(ChatTest):
                 self.sandbox = sandbox
                 self.run_one(level)
                 self.assertEqual(codex_args(self.calls("codex")[-1]["argv"]), self.expected_new(conf))
+
+    def test_local_ports_without_internet_when_codex_can(self):
+        """WORK: tests may use 127.0.0.1 (Codex's network proxy: no internet), where Codex has
+        the proxy (it lists the feature) and on Linux, where that was checked."""
+        from agent_groupchat.adapters import codex
+        feats = codex.CodexAdapter._features
+        self.addCleanup(feats.update, dict(feats))
+        os.environ["FAKE_FEATURES"] = "fast_mode  stable  true\nnetwork_proxy  experimental  false"
+        self.addCleanup(os.environ.pop, "FAKE_FEATURES")
+        feats.update(at=0.0, proxy=False)
+        self.sandbox = True
+        with mock.patch.object(codex.sys, "platform", "linux"):
+            self.run_one("work")
+            self.run_one("read")
+        self.assertEqual(codex_args(self.calls("codex")[0]["argv"]),
+                         self.expected_new(codex_conf("workspace-write") + codex.LOCAL_NETWORK))
+        self.assertEqual(codex_args(self.calls("codex")[1]["argv"]),
+                         self.expected_new(codex_conf("read-only")))  # (reading needs none)
+        for out, platform in [("network_proxy  removed  false", "linux"), ("", "linux"),
+                              ("network_proxy  experimental  false", "darwin")]:
+            with self.subTest(out=out, platform=platform):
+                os.environ["FAKE_FEATURES"] = out
+                feats.update(at=0.0, proxy=False)
+                with mock.patch.object(codex.sys, "platform", platform):
+                    self.assertFalse(srv.ADAPTERS["codex"].local_network())
 
     def test_edit_level_is_refused(self):
         with self.assertRaises(ValueError):

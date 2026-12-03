@@ -98,6 +98,13 @@ Claude and Codex become the first two adapters and must behave **exactly as they
   color; what it still owed becomes *skipped*, and its failed replies can't be retried. Each change posts a system
   note ("➕ Codex 2 joined the chat as Reviewer", "➖ Codex left the chat") that the agents read as context; system
   notes never count as one agent addressing another.
+- **Chat APIs from where agents are added:** **+ Add agent** (👥 Edit team) offers the saved chat APIs and
+  "+ Chat API…"; the **API key…** tile in **+ New** opens the same form: presets (base URL + key variable name),
+  **Test** (`POST /api/apis/check`: the API's `/models` with the key from the server's environment; no tokens; it
+  lists the models for the Model box), **Save & add** (`POST /api/apis/add`: appended to config.json `apis` with an
+  id made from the name, then added as a new row / card). The key itself is never sent or saved.
+- A Participant chat API isn't shown as *limited*: talking is all it does. With a role that wants more (a Reviewer
+  that should read files), it still is.
 - Every agent's intro says what it runs on (or "your CLI's default model") and that only the user changes it, in
   **👥 Edit team**: not `/model` or the CLI's config, which don't apply to a CLI the group chat starts. The roster
   of the other agents names their model and effort when set.
@@ -202,10 +209,16 @@ New chat screen **grey that combination out and give the reason**. The app never
 | talk | ✅ `--tools ""` (no tools) | ⚠ read-only sandbox, told to only discuss¹ | ✅ Default mode + deny rules for read, write, command, MCP and URL tools | ✅ policy denying every tool | ⚠ ask mode, told to only discuss¹ | ✅ (has no tools) |
 | read | ✅ read tools + `git diff/log/status`, tests in the sandbox | ✅ `read-only` sandbox | ✅ deny write, command and MCP tools | ✅ `--approval-mode default` | ✅ ask mode | ❌ |
 | edit | ✅ edit tools, no Bash | ❌ no "edit but no commands" setting | ✅ deny command and MCP tools | ✅ `--approval-mode auto_edit` | ✅ code mode, shell commands off, no auto-commits | ❌ |
-| edit + commands | ✅ sandboxed Bash (bubblewrap / macOS) | ✅ `workspace-write` (bubblewrap / macOS) | ✅ `--sandbox --mode accept-edits`, tool policy `proceed-in-sandbox`, MCP denied (needs agy's sandbox)² | ✅ `yolo` inside `--sandbox` (needs Docker/Podman, or Seatbelt on macOS) | ❌ no sandbox | ❌ |
+| edit + commands | ✅ sandboxed Bash (bubblewrap / macOS) | ✅ `workspace-write` (bubblewrap / macOS)³ | ✅ `--sandbox --mode accept-edits`, tool policy `proceed-in-sandbox`, MCP denied (needs agy's sandbox)² | ✅ `yolo` inside `--sandbox` (needs Docker/Podman, or Seatbelt on macOS) | ❌ no sandbox | ❌ |
 | auto | ✅ auto mode | ✅ approve-for-me (needs the sandbox) | ❌² | ❌ | ❌ | ❌ |
 
 ¹ The AI can still read files; it's told to only discuss, and the after-reply check (§5.4) flags any change.
+³ No internet. On Linux, when `codex features list` lists `network_proxy` (checked once an hour), *edit + commands*
+adds `-c features.network_proxy=true -c sandbox_workspace_write.network_access=true`: the sandbox gets a network of its
+own with only its loopback (tests can listen on and connect to 127.0.0.1; the user's real local services are not
+reachable), and outside traffic only through Codex's proxy, which allows nothing unless the user's own Codex config
+allows domains (verified on codex-cli 0.172.0). Without the proxy feature, `network_access` alone would open the
+internet, so it's never sent then. Other systems: not checked, so not sent.
 ² Antigravity's rules come per run in `--settings` (never saved). A denied tool just fails and the agent carries on; a
 tool that would need approval is auto-denied in a headless `agy` turn (often ending it), so the app explains that error
 instead. *edit + commands*: commands run without asking but only inside agy's terminal sandbox, where the project
@@ -257,13 +270,18 @@ For each user message in a chat with roles:
   the flow ends there (no Critic, no final plan, no ⏸ wait), and every other agent in the flow answers your message
   for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
   takes the first turn, Planner or Critic.
-- The pause after the plan exists so a plan you don't like doesn't waste tokens on work.
+- The pause after the plan exists so a plan you don't like doesn't waste tokens on work. Typing the OK instead of
+  pressing **▶ Go ahead** works too: a reply (or a decision button) that is only an OK ("go ahead", "ok, start
+  building", "@claude-1 Go ahead with this plan", "lgtm") is saved with `mode: "go"`, asks nobody, and goes ahead.
+  Anything more ("go ahead but use sqlite") is feedback on the plan.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.
 
 ### 6.2 Automatic fixes
 If the Tester or Reviewer finds problems, the Lead automatically does **1** round of fixes, then it comes back to you.
-Per-chat setting: 0–3 rounds.
+Per-chat setting: 0–3 rounds. If a Tester or Reviewer still says `VERDICT: FIX` after the last round, a system note
+(⏹) names them and says how to go on (`@lead fix what they found`, or raise 🔁 Fix rounds), instead of stopping
+silently.
 
 ### 6.2b Loose ends
 Leads (also in fix rounds) and Race/Split agents are asked to end with a `LOOSE ENDS:` line and one `- item` per line

@@ -136,7 +136,8 @@ class ClaudeAdapter(Adapter):
             ctx.save_session(sid)
         res = out["result"] or {}
         u = res.get("usage") or {}
-        meta = {"files": out["files"], "cost": res.get("total_cost_usd"),
+        # total_cost_usd: the whole session's so far (it adds up over --resume turns)
+        meta = {"files": out["files"], "session_cost": res.get("total_cost_usd"),
                 "tokens": [u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
                            + u.get("cache_read_input_tokens", 0), u.get("output_tokens", 0)]
                 if u else None}
@@ -147,7 +148,7 @@ class ClaudeAdapter(Adapter):
             return text, meta
         return error_text(text, err, code), meta
 
-    def models(self):
+    def models(self, wait=False):
         # `claude --model` takes an alias for the latest of a family, or a full name
         return [{"id": "fable", "name": "Fable (latest)"}, {"id": "opus", "name": "Opus (latest)"},
                 {"id": "sonnet", "name": "Sonnet (latest)"}, {"id": "haiku", "name": "Haiku (latest)"},

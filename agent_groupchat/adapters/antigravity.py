@@ -260,11 +260,16 @@ class AntigravityAdapter(Adapter):
     _models = {"at": 0.0, "list": [], "busy": False}  # `agy models` takes ~2 s: asked in the
     MODELS_TTL = 3600                                  # background, remembered for an hour
 
-    def models(self):
+    models_complete = True  # `agy` refuses a model it doesn't list
+
+    def models(self, wait=False):
         cache = self._models
         if not cache["busy"] and time.time() - cache["at"] > self.MODELS_TTL and self.installed():
             cache["busy"] = True
             threading.Thread(target=self._fetch_models, daemon=True).start()
+        end = time.time() + 30
+        while wait and cache["busy"] and not cache["list"] and time.time() < end:
+            time.sleep(0.1)  # (the first check after a start: the list isn't there yet)
         return cache["list"]
 
     def _fetch_models(self):

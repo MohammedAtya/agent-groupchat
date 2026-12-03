@@ -154,6 +154,8 @@ class ApiAgent(ChatTest):
         info = srv.level_info(c, "llama")  # Reviewer wants read; a chat API can only talk
         self.assertEqual((info["level"], info["requested"]), ("talk", "read"))
         self.assertIn("can only talk", info["limited"])
+        # without a role, talking is all it was ever going to do: no warning
+        self.assertEqual(srv.level_info(c := self.chat(agents=["llama", "claude"]), "llama")["limited"], "")
 
     def test_detect(self):
         self.assertEqual(ADAPTERS["llama"].detect()[0], True)
@@ -162,6 +164,43 @@ class ApiAgent(ChatTest):
         ok, msg = ADAPTERS["llama"].detect()
         self.assertFalse(ok)
         self.assertIn("missing-model", msg)
+
+    def test_check_before_saving_lists_the_models(self):
+        r = srv.check_api({"base_url": self.url})
+        self.assertEqual((r["ok"], r["models"]), (True, ["llama-test", "other"]))
+        r = srv.check_api({"base_url": self.url, "key_env": "GC_TEST_UNSET_KEY"})
+        self.assertFalse(r["ok"])
+        self.assertIn("GC_TEST_UNSET_KEY isn't set where the group chat runs", r["message"])
+        self.assertIn("restart agent-groupchat", r["message"])
+        with self.assertRaisesRegex(ValueError, "base_url must start with http"):
+            srv.check_api({"base_url": "localhost:11434"})
+        with self.assertRaisesRegex(ValueError, "looks like an API key"):
+            srv.check_api({"base_url": self.url, "key_env": "sk-abcdefghijklmnopqrstuvwxyz123456"})
+
+    def test_add_api_saves_it_and_it_can_join_a_running_chat(self):
+        aid = srv.add_api({"name": "My Gemini", "base_url": self.url, "model": "other",
+                           "key_env": "GC_TEST_API_KEY"})
+        self.assertEqual(aid, "my-gemini")
+        with open(srv.CONFIG_FILE) as f:
+            saved = json.load(f)["apis"]
+        self.assertEqual([a["id"] for a in saved], ["llama", "gpt", "my-gemini"])  # (kept the others)
+        self.assertNotIn("sk-test-123", json.dumps(saved))  # never the key itself
+        self.assertEqual(srv.add_api({"name": "My Gemini", "base_url": self.url, "model": "other"}),
+                         "my-gemini-2")
+        c = self.chat(agents=["claude"])
+        self.send(c, "@claude hi")
+        srv.set_agents(c, [{"id": "claude", "roles": []}, {"adapter": "my-gemini", "roles": []}])
+        self.assertEqual(srv.agent(c, "my-gemini")["name"], "My Gemini")
+        self.send(c, "@my-gemini what did I say?")
+        self.assertEqual(self.replies(c, "my-gemini")[0]["text"], "Hello from other")
+        sent = json.dumps(FakeAPI.requests[-1]["body"]["messages"])
+        self.assertIn("@claude hi", sent)  # it read the chat from before it joined
+
+    def test_add_api_refuses_bad_entries(self):
+        with self.assertRaisesRegex(ValueError, "a model name is needed"):
+            srv.add_api({"name": "X", "base_url": self.url, "model": ""})
+        with self.assertRaisesRegex(ValueError, "a name of 1-30 characters"):
+            srv.add_api({"name": "", "base_url": self.url, "model": "m"})
 
     def test_removed_api_gives_a_clear_error(self):
         c = self.chat(agents=["llama", "claude"])

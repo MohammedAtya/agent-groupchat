@@ -95,19 +95,25 @@ class OpenAIChatAdapter(Adapter):
     def installed(self):
         return True  # configured in config.json; detect() checks it's reachable
 
-    def detect(self):
-        """(ok, message) for the Test button: can we reach the API? Costs no tokens."""
+    def list_models(self):
+        """(ok, message, [model ids]): ask the API's /models. Costs no tokens."""
         req = urllib.request.Request(self.base_url.rstrip("/") + "/models")
         key = os.environ.get(self.key_env, "") if self.key_env else ""
         if self.key_env and not key:
-            return False, f"The environment variable {self.key_env} isn't set."
+            return False, (f"The environment variable {self.key_env} isn't set where the group "
+                           "chat runs. Set it, then restart agent-groupchat."), []
         if key:
             req.add_header("Authorization", "Bearer " + key)
         try:
             with urllib.request.urlopen(req, timeout=8) as r:
-                models = [m.get("id") for m in json.load(r).get("data", [])]
+                models = [m.get("id") for m in json.load(r).get("data", []) if m.get("id")]
         except Exception as e:
-            return False, f"Can't reach {self.base_url}: {e}"
-        if models and self.model not in models:
+            return False, f"Can't reach {self.base_url}: {e}", []
+        return True, f"Reached {self.base_url}" + (f" ({len(models)} models)" if models else ""), models
+
+    def detect(self):
+        """(ok, message) for the Test button: can we reach the API? Costs no tokens."""
+        ok, msg, models = self.list_models()
+        if ok and models and self.model not in models:
             return False, f"Reached the API, but it has no model {self.model!r}."
-        return True, f"Reached {self.base_url}" + (f" ({len(models)} models)" if models else "")
+        return ok, msg

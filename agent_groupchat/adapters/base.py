@@ -83,10 +83,13 @@ class Adapter:
         """Terminal command that continues this session, e.g. 'claude -r <id>'."""
         return ""
 
-    def models(self):
+    def models(self, wait=False):
         """Model names its CLI takes, for suggestions on the page and for reading what the user
-        typed ("sol 6.2" -> gpt-6.2-sol): [{"id", "name"}]. Empty: unknown (any name is passed)."""
+        typed ("sol 6.2" -> gpt-6.2-sol): [{"id", "name"}]. Empty: unknown (any name is passed).
+        wait: a list that loads in the background is waited for (checking a typed name)."""
         return []
+
+    models_complete = False  # True: models() is every model the CLI takes (others are refused)
 
     command = []  # the CLI, e.g. ["claude"] (tests point it at a fake)
 

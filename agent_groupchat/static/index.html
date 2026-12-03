@@ -95,6 +95,10 @@
   #team .newtag { font-size:11px; color:var(--user); }
   #team input.newname { width:100%; font-weight:600; padding:3px 6px; }
   #teamAddRow { margin:8px 0 4px; gap:6px; }
+  #apiDlg .presets { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 4px; }
+  #apiDlg .presets button { padding:4px 10px; border-radius:14px; border:1px solid var(--border);
+                            background:var(--panel); color:var(--text); cursor:pointer; font-size:13px; }
+  #apiDlg label { display:block; margin-top:8px; font-size:13px; }
   #team #teamAddRow select { flex:0 1 220px; width:auto; min-width:140px; }
   #team #teamAddRow button { flex:0 0 auto; white-space:nowrap; }
   #team td input.model, #team td select.effort { display:block; width:100%; margin-top:5px; padding:3px 6px; font-size:12px; }
@@ -622,12 +626,37 @@
   </form>
 </dialog>
 
+<dialog id="apiDlg">
+  <form method="dialog">
+    <h2>Add a chat API agent</h2>
+    <div class="hint" style="margin-top:0">An AI you reach with an API key (or a local server). It can only
+      <b>talk</b>: it sees the chat, not your files.</div>
+    <div class="presets" id="apiPresets"></div>
+    <label>Name</label><input id="apiName" maxlength="30" placeholder="e.g. Gemini">
+    <label>Address (base URL)</label><input id="apiUrl" maxlength="300" placeholder="https://…/v1">
+    <label>Key: the NAME of the environment variable that holds it</label>
+    <input id="apiKeyEnv" maxlength="80" placeholder="e.g. GEMINI_API_KEY (empty for a local server)">
+    <label>Model</label><input id="apiModel" maxlength="100" list="apiModels" placeholder="press Test to see the models">
+    <datalist id="apiModels"></datalist>
+    <div id="apiOut" class="muted" style="margin-top:8px"></div>
+    <div class="hint">The key itself is never saved. Put it in that variable where you start the group chat,
+      then restart it: fish <code>set -Ux <span class="kv">GEMINI_API_KEY</span> your-key</code>, bash/zsh
+      <code>export <span class="kv">GEMINI_API_KEY</span>=your-key</code> (in ~/.bashrc or ~/.zshrc).</div>
+    <div id="apiErr" style="color:#d33;font-size:13px;margin-top:8px"></div>
+    <div class="row">
+      <button type="button" id="apiTest">Test</button>
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button class="go" id="apiSave" value="default">Save &amp; add</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="team">
   <form method="dialog">
     <h2>Team: roles, permissions and models</h2>
     <table><tbody id="teamRows"></tbody></table>
     <div class="inline" id="teamAddRow"><select id="teamAddAI" title="Which AI to add"></select>
-      <button type="button" id="teamAdd" title="Add another agent to this chat: it reads the chat so far on its first turn">+ Add agent</button></div>
+      <button type="button" id="teamAdd" title="Add another agent to this chat (or a chat API agent): it reads the chat so far on its first turn">+ Add agent</button></div>
     <div class="overlaps" id="teamOverlap"></div>
     <div class="hint"><b>↑ ↓</b> set the order they take turns in (planning, and answering a question one by one);
       <b>✕</b> takes an agent out of the chat, <b>+ Add agent</b> brings in another (it reads the chat so far). Save to use it.
@@ -1489,7 +1518,9 @@ function rolePermCells(choices, roleIds, level, limited, focus) {
   const sel = document.createElement('select'), note = document.createElement('div'); note.className = 'note';
   const order = Object.keys(levelNames);
   const checked = () => [...rc.querySelectorAll('input:checked')].map(x => x.value);
+  let now = choices;  // the levels this AI can't do (e.g. a chat API can only talk)
   const fill = ch => {
+    now = ch;
     const keep = sel.value || level || '';
     sel.textContent = '';
     const def = document.createElement('option'); def.value = ''; sel.append(def);
@@ -1502,8 +1533,9 @@ function rolePermCells(choices, roleIds, level, limited, focus) {
   };
   const update = () => {  // the default follows the checked roles; explain raised / limited
     const rs = checked().length ? checked() : ['participant'];
-    const d = rs.map(r => (roles.find(x => x.id === r) || {}).level || 'talk')
-                .reduce((x, y) => order.indexOf(x) > order.indexOf(y) ? x : y);
+    let d = rs.map(r => (roles.find(x => x.id === r) || {}).level || 'talk')
+              .reduce((x, y) => order.indexOf(x) > order.indexOf(y) ? x : y);
+    while (now[d] && order.indexOf(d) > 0) d = order[order.indexOf(d) - 1];  // what this AI can really do
     sel.options[0].textContent = `Default: ${levelNames[d]}`;
     const raised = sel.value && order.indexOf(sel.value) > order.indexOf(d);
     note.className = 'note' + (raised ? ' up' : limited ? ' lim' : '');
@@ -1557,9 +1589,11 @@ function openTeam() {
   for (const a of agentList) rows.append(teamRow(a));
   const pick = $('teamAddAI'); pick.textContent = '';
   for (const ad of adapters.filter(x => x.installed)) {
-    const o = document.createElement('option'); o.value = ad.id; o.textContent = ad.name; pick.append(o);
+    const o = document.createElement('option'); o.value = ad.id;
+    o.textContent = ad.name + (ad.api ? ' (chat API)' : ''); pick.append(o);
   }
-  $('teamAddRow').hidden = !pick.options.length;
+  const o = document.createElement('option'); o.value = '__api__';
+  o.textContent = '+ Chat API… (Gemini, GPT, Ollama…)'; pick.append(o);
   renumber();
   watchOverlaps(rows, $('teamOverlap'), teamSpecs);
   $('team').showModal();
@@ -1616,12 +1650,70 @@ function teamRow(a, isNew = false) {
   tr._cells = cells; tr.append(n, cells.rc, cells.pc);
   return tr;
 }
-$('teamAdd').onclick = () => {
-  const ad = $('teamAddAI').value;
-  if (!ad) return;
+function addTeamRow(ad) {
   const tr = teamRow({adapter: ad, roles: [], level: null, focus: null}, true);
   $('teamRows').append(tr); renumber(); $('teamRows').dispatchEvent(new Event('change'));
   tr.querySelector('input.newname').focus();
+}
+$('teamAdd').onclick = () => {
+  const ad = $('teamAddAI').value;
+  if (ad === '__api__') return openApiDlg(addTeamRow);  // set it up, then its row appears here
+  if (ad) addTeamRow(ad);
+};
+
+// ---- "Add a chat API agent": an OpenAI-compatible API, saved to Settings, then added
+const API_PRESETS = [
+  ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', 'GEMINI_API_KEY'],
+  ['GPT', 'https://api.openai.com/v1', 'OPENAI_API_KEY'],
+  ['OpenRouter', 'https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY'],
+  ['Groq', 'https://api.groq.com/openai/v1', 'GROQ_API_KEY'],
+  ['DeepSeek', 'https://api.deepseek.com/v1', 'DEEPSEEK_API_KEY'],
+  ['Mistral', 'https://api.mistral.ai/v1', 'MISTRAL_API_KEY'],
+  ['Ollama (local)', 'http://localhost:11434/v1', ''],
+  ['LM Studio (local)', 'http://localhost:1234/v1', ''],
+];
+let apiAdded = null;  // what to do with the new API's id (add its row / its card)
+function openApiDlg(onAdded) {
+  apiAdded = onAdded;
+  for (const id of ['apiName', 'apiUrl', 'apiKeyEnv', 'apiModel']) $(id).value = '';
+  $('apiModels').textContent = ''; $('apiOut').textContent = ''; $('apiErr').textContent = ''; showKeyVar();
+  const box = $('apiPresets'); box.textContent = '';
+  for (const [name, url, key] of API_PRESETS) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+    b.title = url;
+    b.onclick = () => {
+      $('apiName').value = name.replace(' (local)', ''); $('apiUrl').value = url; $('apiKeyEnv').value = key;
+      $('apiModel').value = ''; showKeyVar(); testApi();
+    };
+    box.append(b);
+  }
+  $('apiDlg').showModal();
+}
+async function testApi() {  // reachable? which models? (asks its /models: costs no tokens)
+  const out = $('apiOut'); out.className = 'muted'; out.textContent = 'Testing…';
+  const r = await api('/api/apis/check', {name: $('apiName').value, base_url: $('apiUrl').value,
+                                          key_env: $('apiKeyEnv').value});
+  out.className = r.ok ? 'ok-msg' : 'bad-msg'; out.textContent = (r.ok ? '✅ ' : '❌ ') + r.message;
+  const dl = $('apiModels'); dl.textContent = '';
+  for (const m of r.models || []) { const o = document.createElement('option'); o.value = m; dl.append(o); }
+  if (r.ok && (r.models || []).length && !$('apiModel').value) {
+    out.textContent += ' Pick a model: click the Model box to see them.';
+    $('apiModel').focus();
+  }
+}
+$('apiTest').onclick = testApi;
+const showKeyVar = () => document.querySelectorAll('#apiDlg .kv').forEach(s => {
+  s.textContent = $('apiKeyEnv').value.trim() || 'GEMINI_API_KEY'; });
+$('apiKeyEnv').oninput = showKeyVar;
+$('apiSave').onclick = async e => {
+  e.preventDefault();
+  const body = {name: $('apiName').value, base_url: $('apiUrl').value, model: $('apiModel').value,
+                key_env: $('apiKeyEnv').value};
+  const r = await api('/api/apis/add', body);
+  if (r.error) { $('apiErr').textContent = r.error; return; }
+  await loadList();  // the page learns the new AI (name, color) before its row is drawn
+  $('apiDlg').close();
+  if (apiAdded) apiAdded(r.id);
 };
 function renumber() {  // "1." "2." … before the names: the turn order; the ends can't move further
   const trs = [...$('teamRows').children];
@@ -1825,7 +1917,8 @@ function showTiles() {
   const api = document.createElement('button'); api.type = 'button'; api.className = 'tile'; api.title = 'Add an AI with an API key (Settings → Agents)';
   const av = document.createElement('span'); av.className = 'av'; av.style.background = '#6b6b66'; av.textContent = '+';
   const sm = document.createElement('small'); sm.textContent = 'Gemini, GPT, Ollama…';
-  api.append(av, 'API key…', sm); api.onclick = () => openSettings();
+  api.append(av, 'API key…', sm);
+  api.onclick = () => openApiDlg(id => { activePreset = null; agentRow({adapter: id}); });
   const wrap = document.createElement('div'); wrap.className = 'twrap'; wrap.append(api);
   box.append(wrap);
   if (tileFocus) {

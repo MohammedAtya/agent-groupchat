@@ -261,7 +261,7 @@ def match_model(ad, typed):
     """What the user typed -> the model id its CLI takes, from the models the CLI lists:
     'gpt-6.2-sol' as is, 'GPT-6.2-Sol' or 'sol 6.2' -> 'gpt-6.2-sol'. A name the list doesn't
     know (a newer model) passes as typed, if it looks like a name. Raises ValueError."""
-    known = ad.models()
+    known = ad.models(wait=True)
     exact = next((m["id"] for m in known if typed.lower() in (m["id"].lower(), m["name"].lower())), None)
     if exact:
         return exact
@@ -276,11 +276,13 @@ def match_model(ad, typed):
         return found[0]
     if len(found) > 1:
         raise ValueError(f"{typed!r} could be {', '.join(found[:8])}. Pick one.")
-    if MODEL_RE.match(typed):
+    if MODEL_RE.match(typed) and not (known and ad.models_complete):
         return typed
     if known:
-        raise ValueError(f"{ad.name} has no model {typed!r}. Pick one from the list, e.g. "
-                         f"{', '.join(m['id'] for m in known[:4])}.")
+        close = difflib.get_close_matches(typed.lower(), [m["id"] for m in known], n=3, cutoff=0.6)
+        raise ValueError(f"{ad.name} has no model {typed!r}. "
+                         + (f"Did you mean {' or '.join(close)}?" if close else
+                            f"Pick one from the list, e.g. {', '.join(m['id'] for m in known[:4])}."))
     raise ValueError(f"Model name {typed!r} looks wrong (letters, digits, . : / @ - _ only).")
 
 
@@ -406,10 +408,14 @@ def level_info(chat, aid):
     level = requested
     while rank(level) > 0 and not can_use(ad, level, sb):
         level = LEVELS[rank(level) - 1]
+    # "limited" warns when a role or your setting asks for more than it gets (a chat API as
+    # Reviewer can't read the files). Without either (a Participant's default), a chat API that
+    # only talks isn't held back: that's all it ever does, so no warning.
+    never = requested not in ad.levels and not a.get("level") and not a.get("roles")
     return {"level": level, "requested": requested, "default": default,
             "override": a.get("level"), "locked": bool(chat.get("lock")),
             "raised": bool(a.get("level")) and rank(a["level"]) > rank(default),
-            "limited": why_not(ad, requested, sb) if level != requested else "",
+            "limited": why_not(ad, requested, sb) if level != requested and not never else "",
             "choices": {lv: ("" if lv in ad.levels else ad.why_not(lv, True)) for lv in LEVELS}}
 
 
@@ -589,6 +595,34 @@ def check_team(t):
     return {"name": name, "agents": agents, "lock": bool(t.get("lock")),
             "fix_rounds": max(0, min(MAX_FIX_ROUNDS, int(t.get("fix_rounds", 1)))),
             "rounds": max(0, min(5, int(t.get("rounds", 1))))}
+
+
+def check_api(d):
+    """POST /api/apis/check: can the group chat reach this chat API (not saved yet)?
+    -> {ok, message, models}. Costs no tokens (it asks the API's /models)."""
+    from .adapters.openai_api import OpenAIChatAdapter
+    url, key_env = str(d.get("base_url") or "").strip(), str(d.get("key_env") or "").strip()
+    cfg.check_key_env([{"id": str(d.get("name") or "").strip() or "this", "key_env": key_env}])
+    parse_apis([{"id": "check", "name": "check", "base_url": url, "model": "check",
+                 "key_env": key_env}])  # (raises on a bad address or variable name)
+    ok, msg, models = OpenAIChatAdapter("check", "check", url, "", key_env).list_models()
+    return {"ok": ok, "message": msg, "models": models[:500]}
+
+
+def add_api(d):
+    """POST /api/apis/add: save one chat API to config.json (its id from its name) and make it
+    available right away. -> its id. Raises ValueError."""
+    apis = list(cfg.load(CONFIG_FILE).get("apis") or [])
+    taken = {a.id for a in ADAPTERS.values()} | {str(a.get("id") or "").lower() for a in apis}
+    base = re.sub(r"[^a-z0-9]+", "-", str(d.get("name") or "").lower()).strip("-")[:24] or "api"
+    if not re.match(r"[a-z0-9]", base):
+        base = "api-" + base
+    aid, k = base, 2
+    while aid in taken:
+        aid, k = f"{base}-{k}", k + 1
+    new = {"id": aid, **{k: str(d.get(k) or "").strip() for k in ("name", "base_url", "model", "key_env")}}
+    save_settings({"apis": apis + [new]})  # (checks it; raises ValueError)
+    return aid
 
 
 def save_settings(d):
@@ -849,8 +883,8 @@ def has_flow(chat):
 def route(chat, m):
     """Who answers a user message directly: (agents, flow). flow=True means a plain message
     in a chat with roles: the participants answer it directly and the workflow does the rest."""
-    if m.get("mode") in ("race", "split", "split-feedback", "debate"):  # step_race / step_debate
-        return [], False
+    if m.get("mode") in ("race", "split", "split-feedback", "debate", "go"):  # step_race / step_debate
+        return [], False  # ("go": your OK on the plan, which go_ahead acted on)
     if m.get("mode") == "no-split":  # the Lead's flow, or just one agent
         return ([] if m.get("flow") else [m["only"]]), False
     if m.get("reply_to") in agent_ids(chat):  # a decision button: that agent only, whatever it says
@@ -1004,7 +1038,28 @@ def run_agent(chat, bot, prompt, level, folder=None, fresh=False):
         step=lambda text: step(chat, bot, text),
         preview=lambda text, append=False: set_text(chat, bot, text, append),
         stream=lambda cmd, on_event, stdin=None: stream(chat, bot, cmd, on_event, cwd=folder, stdin=stdin))
-    return adapter_of(chat, bot).run(ctx, prompt, level)
+    reply, meta = adapter_of(chat, bot).run(ctx, prompt, level)
+    if meta and "session_cost" in meta:
+        meta["cost"] = turn_cost(chat, bot, ctx.session, None if fresh else chat["sessions"].get(bot),
+                                 meta.pop("session_cost"))
+    return reply, meta
+
+
+def turn_cost(chat, bot, resumed, sid, total):
+    """This turn's cost, from a CLI that reports its session's running total (Claude Code).
+    resumed: the session this turn continued (None: a new one). sid: the session now."""
+    if not isinstance(total, (int, float)):
+        return None
+    with lock:
+        spent = chat.setdefault("spent", {})
+        last = spent.get(bot)
+        if sid:
+            spent[bot] = [sid, total]
+    if not resumed:
+        return total
+    if last and last[0] == resumed and total >= last[1]:
+        return total - last[1]
+    return None  # a session from before this was kept: its earlier turns are unknown
 
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache",
@@ -1421,6 +1476,17 @@ def names_of(chat, ids):
     return ", ".join(n[:-1]) + " and " + n[-1] if len(n) > 1 else (n[0] if n else "")
 
 
+def fixes_left_note(chat, f, fix):
+    """The workflow ends with VERDICT: FIX still open: say so, and how to go on."""
+    n, leads = chat.get("fix_rounds", 1), stage_agents(chat, "work")
+    rounds = "no automatic fix rounds" if not n else \
+        f"{f['fix']} automatic fix round{'s' if f['fix'] != 1 else ''}"
+    ask = f"@{leads[0]} fix what they found" if leads else "fix what they found"
+    return (f"⏹ The workflow stopped with problems still open: {names_of(chat, fix)} said "
+            f"VERDICT: FIX after {rounds} (🔁 Fix rounds in the side panel). To go on, send "
+            f"\"{ask}\", or raise 🔁 Fix rounds and ask again.")
+
+
 def plan_order(chat):
     """The plan stage's turns: Planners and Critics in team order, which the user sets (↑ ↓ in
     👥 Edit team): a Critic put first goes first."""
@@ -1551,17 +1617,36 @@ def flow_agents(chat):
     return [b for b in agent_ids(chat) if b in inflow]
 
 
+GO_AHEAD_RE = re.compile(
+    r"(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|good|nice|fine|sounds good|looks good|"
+    r"lgtm|approved?|agreed|thanks)[\s,.!]*)*"
+    r"(?:go ahead|go for it|go|proceed|start|start building|start the work|begin|build it|do it|"
+    r"let'?s go|let'?s do it|approved?|lgtm|looks good|sounds good|ship it)"
+    r"(?:\s+(?:with|on)\s+(?:this|the|that|your)\s+plan)?(?:[\s,]+please)?[\s.!]*", re.I)
+
+
+def approves(text):
+    """'Go ahead', 'ok go', '@antigravity Go ahead with this plan' (a decision button): the
+    user OKs the waiting plan, like ▶ Go ahead. Anything more is feedback on the plan."""
+    rest = re.sub(r"(?<![\w@])@[\w.-]+[,:]?", " ", text).strip()
+    return bool(GO_AHEAD_RE.fullmatch(rest))
+
+
 def post_user_message(chat, text, sk=None, reply_to=None):
     """Add a user message. A plain message in a chat with roles starts the workflow, or,
-    while the plan waits for your OK, goes back to the Planners as feedback.
-    reply_to: an agent id (a decision button): only that agent gets it."""
+    while the plan waits for your OK, goes back to the Planners as feedback ("go ahead" is
+    the OK itself). reply_to: an agent id (a decision button): only that agent gets it."""
     with lock:
         halted.discard(chat["id"])
         extra = {"skill": sk} if sk else {}
         if reply_to in agent_ids(chat):
             extra["reply_to"] = reply_to
-        want, flow = route(chat, {"text": text, **extra})
         f = chat.get("flow")
+        if f and f.get("waiting") and "plan" in f["stages"] and not sk and approves(text):
+            add_msg(chat, "user", text, to=[], status={}, mode="go")
+            go_ahead(chat)
+            return
+        want, flow = route(chat, {"text": text, **extra})
         if flow and f and f.get("waiting") and "plan" in f["stages"]:  # feedback on the plan
             extra_to = stage_agents(chat, "plan")
             to = [b for b in agent_ids(chat) if b in want or b in extra_to]
@@ -1779,9 +1864,12 @@ def step_flow(chat):
         checks_done = stage in ("test", "review") and \
             not any(s in ("test", "review") for s in f["stages"][f["i"]:])
         if checks_done and "work" in f["stages"]:
-            if "FIX" in f.get("verdicts", {}).values() and f["fix"] < chat.get("fix_rounds", 1):
+            fix = [b for b, v in f.get("verdicts", {}).items() if v == "FIX"]
+            if fix and f["fix"] < chat.get("fix_rounds", 1):
                 f["fix"] += 1
                 f["i"] = f["stages"].index("work")
+            elif fix:
+                add_msg(chat, "system", fixes_left_note(chat, f, fix))
             f["verdicts"] = {}
         save(chat)
     return True
@@ -3256,7 +3344,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   for a in c["agents"] + c.get("former", [])},
                                        "resume": {b: adapter_of(c, b).resume_hint(sid)
                                                   for b, sid in c["sessions"].items()
-                                                  if sid and agent(c, b)},
+                                                  if sid and agent(c, b)
+                                                  and adapter_of(c, b).resume_hint(sid)},
                                        "activity": activity.get(c["id"], {}),
                                        "busy": c["id"] in workers})
         with open(PAGE_FILE, "rb") as f:
@@ -3307,6 +3396,16 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 return self.send_json({"error": str(e)}, 400)
             return self.send_json({"ok": True})
+        if p == "/api/apis/check":  # "Test" in the Chat API form: before it's saved
+            try:
+                return self.send_json(check_api(d))
+            except ValueError as e:
+                return self.send_json({"ok": False, "message": str(e), "models": []})
+        if p == "/api/apis/add":  # "Save & add" in the Chat API form
+            try:
+                return self.send_json({"id": add_api(d)})
+            except (ValueError, TypeError) as e:
+                return self.send_json({"error": str(e)}, 400)
         if p == "/api/overlaps":  # the page's agent rows -> who would do the same work
             refresh_adapters()
             return self.send_json({"overlaps": overlaps_for_specs(d.get("agents"))})
