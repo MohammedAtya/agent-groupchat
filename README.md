@@ -189,8 +189,8 @@ in `~/.agent-groupchat/sessions/`, not in your project.
 - A plain question isn't planned: if your new message needs no work ("which model are you
   on?"), the first Planner just answers it, and everyone else answers it too, read-only, with
   no plan, tests or verdicts. They answer one at a time, in the team's order.
-- After the plan, the chat waits: press **▶ Go ahead** (or just type "go ahead"), or reply to
-  change the plan.
+- After the plan, the chat waits: press **▶ Go ahead** (or type "go", "go ahead"; a note after
+  it goes to the Lead with the plan: "go, but commit locally only"), or reply to change the plan.
 - The Tester and Reviewer end with `VERDICT: LGTM` or `VERDICT: FIX`. On FIX the Lead fixes it
   automatically (0–3 rounds, default 1), then it comes back to you. If they still say FIX after
   the last round, a ⏹ note says who did and how to go on ("@claude fix what they found").

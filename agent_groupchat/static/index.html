@@ -1411,10 +1411,25 @@ function updateTo() {
     (chat && chat.race && chat.race.kind === 'split' && chat.race.stage === 'await');
   $('to').innerHTML = !text.trim() ? '' :
     (sk ? `→ runs <b>/${esc(sk.name)}</b> on ${list}` :
+     chat && chat.flow && chat.flow.waiting && approvesPlan(text) ? '→ ▶ goes ahead with the plan' +
+       (inStage('work').length ? ` (${inStage('work').map(nm).join(' + ')} start${inStage('work').length > 1 ? '' : 's'} the work)` : '') :
      flow && waiting ? `→ back to ${inStage('plan').map(nm).join(' + ')} to change the plan` :
      flow ? `→ ${who.length ? list + ' ' + (who.length > 1 ? 'answer' : 'answers') + ', then ' : ''}${flowText(nm)}` :
      `→ ${who.length === 1 && ids.length > 1 ? 'only ' : ''}${list} will reply`) +
     (sk && m.some(b => !has(b)) ? ` <span style="color:var(--warn)">(${esc(listNames(m.filter(b => !has(b))))} doesn't have this skill)</span>` : '');
+}
+
+// "go", "ok go ahead", "go. but commit locally only": the OK on a waiting plan (as the server's
+// approves(): keep the two the same)
+const GO_AHEAD_RE = new RegExp(
+  "^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|good|nice|fine|sounds good|looks good|" +
+  "lgtm|approved?|agreed|thanks)[\\s,.!]*)*" +
+  "(?:go ahead|go for it|go|proceed|start|start building|start the work|begin|build it|do it|" +
+  "let'?s go|let'?s do it|approved?|lgtm|looks good|sounds good|ship it)" +
+  "(?:\\s+(?:with|on)\\s+(?:this|the|that|your)\\s+plan)?(?:[\\s,]+please)?" +
+  "(?:[\\s.!]*$|\\s*[.,!;:(\\-–—]|\\s+(?:but|and|with|using|just|only|then|though)\\b)", "i");
+function approvesPlan(text) {
+  return GO_AHEAD_RE.test(text.replace(/(^|[^\w@])@[\w.-]+[,:]?/g, '$1 ').trim());
 }
 
 function updateMenu() {

@@ -1622,14 +1622,18 @@ GO_AHEAD_RE = re.compile(
     r"lgtm|approved?|agreed|thanks)[\s,.!]*)*"
     r"(?:go ahead|go for it|go|proceed|start|start building|start the work|begin|build it|do it|"
     r"let'?s go|let'?s do it|approved?|lgtm|looks good|sounds good|ship it)"
-    r"(?:\s+(?:with|on)\s+(?:this|the|that|your)\s+plan)?(?:[\s,]+please)?[\s.!]*", re.I)
+    r"(?:\s+(?:with|on)\s+(?:this|the|that|your)\s+plan)?(?:[\s,]+please)?"
+    # then nothing, or a note for the Leads after a mark or but/and/with…: "go. but keep the repo
+    # private", "Go (local commit only)", "go ahead but use sqlite". Not "go back…", "start over".
+    r"(?:[\s.!]*$|\s*[.,!;:(\-–—]|\s+(?:but|and|with|using|just|only|then|though)\b)", re.I)
 
 
 def approves(text):
-    """'Go ahead', 'ok go', '@antigravity Go ahead with this plan' (a decision button): the
-    user OKs the waiting plan, like ▶ Go ahead. Anything more is feedback on the plan."""
+    """'Go ahead', 'ok go', '@antigravity Go ahead with this plan' (a decision button), also
+    with a note after it ('go. but commit locally only'): the user OKs the waiting plan, like
+    ▶ Go ahead, and the Leads read the note. Anything else is feedback on the plan."""
     rest = re.sub(r"(?<![\w@])@[\w.-]+[,:]?", " ", text).strip()
-    return bool(GO_AHEAD_RE.fullmatch(rest))
+    return bool(GO_AHEAD_RE.match(rest))
 
 
 def post_user_message(chat, text, sk=None, reply_to=None):

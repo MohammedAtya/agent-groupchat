@@ -390,12 +390,28 @@ class PlanPause(ChatTest):
                 self.assertIn("following the plan above", self.calls()[1]["argv"][-1])
                 self.assertIsNone(c["flow"])
 
-    def test_go_ahead_with_a_change_is_feedback(self):
-        c = self.make()
-        self.send(c, "build it")
-        self.send(c, "go ahead but use sqlite")
-        self.assertEqual([caller(r) for r in self.calls()], ["Claude 1", "Claude 1"])
-        self.assertTrue(c["flow"]["waiting"])
+    def test_go_ahead_with_a_note_goes_ahead_and_the_lead_reads_it(self):
+        for text in ["go ahead but use sqlite", "go . but use sqlite, not a public repo",
+                     "@claude-1 Go (use sqlite)", "ok go, use sqlite"]:
+            with self.subTest(text):
+                self.reset_calls()
+                c = self.make()
+                self.send(c, "build it")
+                self.send(c, text)
+                self.assertEqual([m["who"] for m in self.replies(c)], ["claude-1", "claude-2", "codex"])
+                self.assertIn(text, self.calls()[1]["argv"][-1])  # the Lead's turn
+                self.assertIsNone(c["flow"])
+
+    def test_other_replies_are_feedback(self):
+        for text in ["go back to step 2", "start over with a smaller plan", "use sqlite",
+                     "ok but change step 2 first", "don't go ahead yet"]:
+            with self.subTest(text):
+                self.reset_calls()
+                c = self.make()
+                self.send(c, "build it")
+                self.send(c, text)
+                self.assertEqual([caller(r) for r in self.calls()], ["Claude 1", "Claude 1"])
+                self.assertTrue(c["flow"]["waiting"])
 
     def test_go_ahead_with_nothing_waiting_is_a_message(self):
         c = self.chat(agents=["claude"])

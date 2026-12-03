@@ -271,9 +271,12 @@ For each user message in a chat with roles:
   for itself, one at a time in team order: read-only, with no stage, so no `VERDICT` line. This offer goes to whoever
   takes the first turn, Planner or Critic.
 - The pause after the plan exists so a plan you don't like doesn't waste tokens on work. Typing the OK instead of
-  pressing **▶ Go ahead** works too: a reply (or a decision button) that is only an OK ("go ahead", "ok, start
+  pressing **▶ Go ahead** works too: a reply (or a decision button) that starts with an OK ("go ahead", "ok, start
   building", "@claude-1 Go ahead with this plan", "lgtm") is saved with `mode: "go"`, asks nobody, and goes ahead.
-  Anything more ("go ahead but use sqlite") is feedback on the plan.
+  A note after the OK, set off by a mark or but/and/with… ("go. but keep it private", "Go (local commit only)", "go
+  ahead but use sqlite"), stays in the message, so the Leads read it with the plan. Anything else ("go back to step
+  2", "start over", "ok but change step 2") is feedback on the plan. While you type, the hint under the box says
+  which one it is.
 - Agents with **no role** (Participants) answer as today: together, then N discussion rounds.
 - `@name` still asks one agent directly, outside the order.
 
